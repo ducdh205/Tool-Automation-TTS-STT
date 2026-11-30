@@ -71,6 +71,25 @@ def test_401_raises_auth_error_without_token_in_message():
     assert api.requests[0].url.params["limit"] == "1"
 
 
+@pytest.mark.parametrize("body, message", [
+    ({"error_code": 2001, "error_message": "App is not found", "status": 0}, "App is not found"),
+    ({"status": 0, "error_code": 401, "error_message": "Unauthorized"}, "Unauthorized"),
+])
+def test_http_200_with_error_body_is_an_auth_error(body, message):
+    # The public voices API answers bad credentials with HTTP 200 and {"status": 0, "error_code": ...}
+    api = Api({VOICES: [httpx.Response(200, json=body)]})
+    with pytest.raises(VbeeAuthError) as e:
+        client(api).ping()
+    assert message in str(e.value) and TOKEN not in str(e.value)
+
+
+def test_http_200_with_other_error_code_is_a_vbee_error():
+    api = Api({VOICES: [httpx.Response(200, json={"status": 0, "error_code": 5000, "error_message": "Hệ thống bận"})]})
+    with pytest.raises(VbeeError) as e:
+        client(api).ping()
+    assert not isinstance(e.value, VbeeAuthError) and str(e.value) == "Hệ thống bận"
+
+
 def test_400_raises_vbee_error_with_vbee_message():
     api = Api({TTS: [httpx.Response(400, json={"error": {"code": "BAD_REQUEST", "message": "Không đủ ký tự"}})]})
     with pytest.raises(VbeeError) as e:

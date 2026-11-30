@@ -78,7 +78,7 @@ def connect(client, token=TOKEN):
 def test_vbee_test_saves_only_on_success(client):
     bad = connect(client, token="wrong.token.x")
     assert bad.status_code == 200 and bad.json()["ok"] is False
-    assert bad.json()["message"] == "Token/App-Id Vbee không hợp lệ hoặc đã hết hạn"
+    assert bad.json()["message"].startswith("Token/App-Id Vbee không hợp lệ hoặc đã hết hạn")
     assert ctx(client).settings.vbee_token == "" and ctx(client).settings.vbee_app_id == ""
     good = connect(client).json()
     assert good == {"ok": True, "message": "Đã kết nối Vbee", "token_exp": 1900000000}

@@ -70,8 +70,8 @@ async def check_vbee(ctx: AppContext, app_id: str, token: str) -> tuple[bool, st
     """Try the credentials with the cheapest authenticated call; (ok, message for the page)."""
     try:
         await asyncio.to_thread(vbee_client(ctx, app_id, token).ping)
-    except VbeeAuthError:
-        return False, BAD_CREDENTIALS
+    except VbeeAuthError as e:
+        return False, f"{BAD_CREDENTIALS} ({e})"
     except VbeeError as e:
         return False, str(e)
     return True, CONNECTED

@@ -31,4 +31,20 @@ describe("VbeeConnectDialog", () => {
     expect(test).toHaveBeenCalledWith("app-1", "");
     expect(onConnected).not.toHaveBeenCalled();
   });
+
+  it("opened inside another form, it is not nested in it and only its own submit runs", async () => {
+    const test = vi.spyOn(api, "testVbee").mockResolvedValue({ ok: true, message: "Đã kết nối Vbee", token_exp: null });
+    const outer = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    const { container } = render(
+      <form onSubmit={outer}>
+        <VbeeConnectDialog appId="app-1" tokenSet={false} onClose={() => {}} onConnected={() => {}} />
+      </form>);
+    const dialog = screen.getByRole("dialog", { name: "Kết nối Vbee" });
+    expect(container.contains(dialog)).toBe(false); // a nested <form> is submitted natively: the page reloads
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "a.b.c" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kiểm tra kết nối" }));
+    expect(await screen.findByText("Đã kết nối Vbee")).toBeTruthy();
+    expect(test).toHaveBeenCalledWith("app-1", "a.b.c");
+    expect(outer).not.toHaveBeenCalled();
+  });
 });

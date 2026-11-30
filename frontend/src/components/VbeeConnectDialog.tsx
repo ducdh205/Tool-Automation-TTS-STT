@@ -1,7 +1,12 @@
 import { useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api";
 
-/** App-Id + Token for Vbee, checked against Vbee before they are saved. */
+/**
+ * App-Id + Token for Vbee, checked against Vbee before they are saved.
+ * Rendered into <body>: it is opened from the run-settings <form>, and a <form> nested in another one is
+ * submitted natively by the browser (the page reloads) instead of reaching `submit`.
+ */
 export function VbeeConnectDialog({ appId, tokenSet, onClose, onConnected }: {
   appId: string;
   /** A token is saved already: a blank field keeps it. */
@@ -16,6 +21,7 @@ export function VbeeConnectDialog({ appId, tokenSet, onClose, onConnected }: {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    event.stopPropagation(); // React bubbles submit through the portal to the run-settings form
     setState("testing");
     setMessage(null);
     try {
@@ -32,7 +38,7 @@ export function VbeeConnectDialog({ appId, tokenSet, onClose, onConnected }: {
     }
   };
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={state === "testing" ? undefined : onClose}>
       <form className="modal vbee-connect" role="dialog" aria-label="Kết nối Vbee" onSubmit={submit}
         onClick={(e) => e.stopPropagation()}>
@@ -62,6 +68,7 @@ export function VbeeConnectDialog({ appId, tokenSet, onClose, onConnected }: {
           </button>
         </footer>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }

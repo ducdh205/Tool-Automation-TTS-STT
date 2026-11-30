@@ -86,6 +86,21 @@ def _error_of(r: httpx.Response) -> VbeeError:
     return VbeeError(code, r.status_code, message)
 
 
+# error_code values of the public API that mean the App-Id or the token is wrong
+_AUTH_CODES = {"401", "403", "2001"}
+
+
+def _raise_body_error(body: dict[str, Any]) -> None:
+    """The public API (vbee.vn/api/public) answers errors with HTTP 200 and {"status": 0, "error_code": ...}."""
+    code = body.get("error_code")
+    if code is None or body.get("status") not in (0, "0", None):
+        return
+    message = str(body.get("error_message") or f"Vbee báo lỗi {code}")
+    if str(code) in _AUTH_CODES:
+        raise VbeeAuthError(str(code), 401, message)
+    raise VbeeError(str(code), 200, message)
+
+
 class VbeeClient:
     def __init__(self, app_id: str, token: str, *, transport: httpx.BaseTransport | None = None,
                  sleep: Callable[[float], None] = time.sleep, timeout_s: float = 60.0) -> None:
@@ -122,6 +137,7 @@ class VbeeClient:
             raise VbeeError("BAD_RESPONSE", r.status_code, "Vbee trả dữ liệu không đọc được") from None
         if not isinstance(body, dict):
             raise VbeeError("BAD_RESPONSE", r.status_code, "Vbee trả dữ liệu không đọc được")
+        _raise_body_error(body)
         return body
 
     # -- voices ------------------------------------------------------------------

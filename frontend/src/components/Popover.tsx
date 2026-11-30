@@ -33,6 +33,8 @@ export function Popover({
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: PointerEvent) => {
+      // A modal opened from the panel is rendered into <body>: working in it must not close the panel.
+      if ((e.target as Element).closest?.(".modal-backdrop")) return;
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
