@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, ApiError, STATUSES, type AppProfile, type AppResult, type AppRun, type AudioSet, type Health,
-  type Item, type Job, type ProgressEvent, type Settings,
+  type Item, type Job, type ProgressEvent, type Settings, type SttProvider, type TtsProvider,
 } from "./api";
 import { formatPct } from "./format";
 import { APP_STATUSES, passRate } from "./status";
@@ -101,6 +101,11 @@ export default function App() {
     setSettingsLoadFailed(false);
     api.settings().then(setSettings).catch(() => setSettingsLoadFailed(true));
   }, []);
+  const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => {}); }, []);
+  const changeProviders = async (tts: TtsProvider, stt: SttProvider) => {
+    setSettings(await api.setProviders(tts, stt));
+    refreshHealth();
+  };
 
   const setRunThreshold = async (runId: number, werThreshold: number) => {
     try {
@@ -478,7 +483,8 @@ export default function App() {
           onReport={report}
           settingsSaving={settingsSaving}
           settingsControls={settings ? (
-            <RunSettings settings={settings} busy={!!anyJob} saving={settingsSaving} setCount={sets.length} onSave={saveSettings} />
+            <RunSettings settings={settings} busy={!!anyJob} saving={settingsSaving} setCount={sets.length} onSave={saveSettings}
+              vbee={health?.vbee} onProviders={changeProviders} onVbeeConnected={() => { loadSettings(); refreshHealth(); }} />
           ) : settingsLoadFailed ? (
             <span className="small">Chưa tải được cài đặt. <button className="link-btn" onClick={loadSettings}>Thử lại</button></span>
           ) : <span className="muted small">Đang tải cài đặt…</span>}

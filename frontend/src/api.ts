@@ -18,6 +18,10 @@ export interface Item {
 export interface AudioSet {
   id: number; name: string; source_file: string; sheets: string[]; voice: string | null;
   voice_trung?: string | null; voice_nam?: string | null; created_at: string; summary: Record<string, number>;
+  /** Provider of the audio the set holds (null once it holds none): generating with another one is refused. */
+  tts_provider?: TtsProvider | null;
+  /** Display name per voice code (Vbee sets store codes). */
+  voice_names?: Record<string, string> | null;
 }
 
 export type MappingField = "text_col" | "id_col" | "region_col" | "expected_col" | "turn_col";
@@ -35,15 +39,29 @@ export interface Settings {
   /** 1 = as synthesized; 0.7–1.3, pitch kept (Block 1 time-stretches the audio). */
   voice_speed?: number; wer_threshold: number; app_wer_threshold?: number; reject_warn_ratio: number;
   wyoming_host: string; wyoming_port: number; stt_timeout_s: number; wyoming_cmd: string[]; port: number;
+  /** Changed only through api.setProviders. */
+  tts_provider?: TtsProvider; stt_provider?: SttProvider;
+  /** Vbee: the token itself never reaches the page, only whether one is saved and when it expires (unix s). */
+  vbee_app_id?: string; vbee_token_set?: boolean; vbee_token_exp?: number | null;
+  vbee_voice?: string | null; vbee_voice_trung?: string | null; vbee_voice_nam?: string | null;
 }
+export type TtsProvider = "vieneu" | "vbee";
+export type SttProvider = "wyoming" | "vbee";
+/** `ok` null = not checked yet; `has_central` false = Vbee fell back to its sync voices (no central voice). */
+export interface VbeeHealth { ok: boolean | null; message: string | null; token_exp: number | null; has_central: boolean }
+export interface VbeeTest { ok: boolean; message: string; token_exp: number | null }
 /** `job` is the oldest running job; `jobs` lists them all (Block 1 and Block 2 may run side by side). */
-export interface Health { wyoming: boolean; wyoming_error: string | null; gpu: boolean; job: Job | null; jobs?: Job[] }
+export interface Health {
+  wyoming: boolean; wyoming_error: string | null; gpu: boolean; job: Job | null; jobs?: Job[];
+  tts_provider?: TtsProvider; stt_provider?: SttProvider; vbee?: VbeeHealth;
+}
 /** block1 = generate / verify / regenerate, block2 = app test. One job per lane; on one set the lanes
  * only clash when a job is `exclusive` (Sinh lại swaps WAVs an app test plays). */
 export type JobLane = "block1" | "block2";
 export interface Job { id: string; name: string; done: number; total: number; lane: JobLane; set_id: number | null;
   exclusive?: boolean }
-export interface Voice { id: string; label: string }
+/** `region` (Bắc / Trung / Nam), `demo` (a ready sample URL) and `credit_factor` come from Vbee. */
+export interface Voice { id: string; label: string; region?: string | null; demo?: string | null; credit_factor?: number | null }
 /** state: device | unauthorized | offline (Android) · no_wda (iPhone seen, WebDriverAgent not answering). */
 export interface DeviceInfo { serial: string; state: string; model: string | null; platform?: "android" | "ios" }
 export type DeviceKey = "back" | "home" | "recents" | "enter" | "del" | "power" | "volup" | "voldown";
@@ -189,6 +207,10 @@ export const api = {
   settings: () => req<Settings>("GET", "/api/settings"),
   saveSettings: (s: Settings) => req<Settings>("PUT", "/api/settings", s),
   voices: () => req<Voice[]>("GET", "/api/voices"),
+  setProviders: (tts: TtsProvider, stt: SttProvider) => req<Settings>("PUT", "/api/providers", { tts, stt }),
+  /** Blank fields reuse the saved App-Id / Token; saved only when Vbee accepts them. */
+  testVbee: (appId?: string, token?: string) =>
+    req<VbeeTest>("POST", "/api/vbee/test", { app_id: appId || null, token: token || null }),
   voicePreviewUrl: (id: string, speed = 1) =>
     `/api/voices/preview?voice_id=${encodeURIComponent(id)}${speed === 1 ? "" : `&speed=${speed}`}`,
   health: () => req<Health>("GET", "/api/health"),

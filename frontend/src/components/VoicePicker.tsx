@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Voice } from "../api";
+import { api, type TtsProvider, type Voice } from "../api";
 
 export type VoiceField = "voice" | "voice_trung" | "voice_nam";
 
@@ -16,17 +16,25 @@ interface Props {
   disabled: boolean;
   /** Speed the preview is spoken at (the unsaved draft, so the user hears it before saving). */
   speed?: number;
+  /** Whose voices are listed (the list reloads when it changes). */
+  provider?: TtsProvider;
+  /** False when Vbee fell back to its sync voices: none of them is central, the row is greyed. */
+  hasCentral?: boolean;
   onChange: (field: VoiceField, voice: string) => void;
 }
 
-const regionOf = (v: Voice) => v.label.split("·")[1]?.trim();
+const regionOf = (v: Voice) => v.region ?? v.label.split("·")[1]?.trim();
+const optionLabel = (v: Voice) => (v.credit_factor && v.credit_factor > 1 ? `${v.label} · ×${v.credit_factor} credit` : v.label);
+const NO_CENTRAL = "Vbee chưa có giọng miền Trung ở chế độ này — dòng miền Trung dùng giọng Bắc";
+const NAMES: Record<TtsProvider, string> = { vieneu: "VieNeu", vbee: "Vbee" };
 
-export function VoicePicker({ values, saved, disabled, speed = 1, onChange }: Props) {
+export function VoicePicker({ values, saved, disabled, speed = 1, provider = "vieneu", hasCentral = true, onChange }: Props) {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [previewStatus, setPreviewStatus] = useState<"idle" | "loading" | "playing" | "error">("idle");
   const [previewField, setPreviewField] = useState<VoiceField | null>(null);
   const preview = useRef<HTMLAudioElement | null>(null);
+  const pending = useRef<Promise<Voice[]> | null>(null);
 
   const stopAudio = useCallback(() => {
     const audio = preview.current;
@@ -40,24 +48,39 @@ export function VoicePicker({ values, saved, disabled, speed = 1, onChange }: Pr
   }, [stopAudio]);
 
   useEffect(() => stopAudio, [stopAudio]);
+  useEffect(() => {  // another provider: its own voices, listed on next focus
+    setVoices([]);
+    setVoiceStatus("idle");
+    pending.current = null;
+  }, [provider]);
   useEffect(() => {
     if (disabled) stopPreview();
   }, [disabled, stopPreview]);
 
-  const loadVoices = () => {
-    if (voiceStatus === "ready" || voiceStatus === "loading") return;
+  const loadVoices = (): Promise<Voice[]> => {
+    if (voiceStatus === "ready") return Promise.resolve(voices);
+    if (pending.current) return pending.current;
     setVoiceStatus("loading");
-    api.voices().then((list) => {
+    const p = api.voices().then((list) => {
       setVoices(list);
       setVoiceStatus("ready");
-    }).catch(() => setVoiceStatus("error"));
+      return list;
+    }).catch(() => {
+      setVoiceStatus("error");
+      return [] as Voice[];
+    }).finally(() => { pending.current = null; });
+    pending.current = p;
+    return p;
   };
 
   const playPreview = async (field: VoiceField) => {
     const wasPlaying = preview.current !== null && previewField === field;
     stopPreview();
     if (wasPlaying) return;
-    const audio = new Audio(api.voicePreviewUrl(values[field], speed));
+    // Vbee ships a sample of each voice: free and instant at normal speed.
+    const listed = provider === "vbee" && speed === 1 ? await loadVoices() : [];
+    const demo = listed.find((v) => v.id === values[field])?.demo;
+    const audio = new Audio(demo || api.voicePreviewUrl(values[field], speed));
     preview.current = audio;
     setPreviewField(field);
     setPreviewStatus("loading");
@@ -82,19 +105,20 @@ export function VoicePicker({ values, saved, disabled, speed = 1, onChange }: Pr
 
   return (
     <fieldset className="field run-voice">
-      <legend>Giọng VieNeu theo vùng miền</legend>
+      <legend>Giọng {NAMES[provider]} theo vùng miền</legend>
       {VOICE_REGIONS.map(({ field, region, preferred }) => {
         const { own, other } = optionsFor(region, preferred);
         const savedVoice = saved[field];
         const listed = voices.some(({ id }) => id === savedVoice);
         const active = previewField === field && (previewStatus === "loading" || previewStatus === "playing");
         const id = `run-${field.replace("_", "-")}`;
+        const noCentral = field === "voice_trung" && provider === "vbee" && !hasCentral;
         return (
           <div className="voice-row" key={field}>
             <label htmlFor={id}>Miền {region}</label>
             <div className="voice-picker">
-              <select id={id} value={values[field]} disabled={disabled}
-                onFocus={loadVoices} onPointerDown={loadVoices}
+              <select id={id} value={values[field]} disabled={disabled || noCentral} title={noCentral ? NO_CENTRAL : undefined}
+                onFocus={() => void loadVoices()} onPointerDown={() => void loadVoices()}
                 onChange={(event) => {
                   stopPreview();
                   onChange(field, event.target.value);
@@ -102,16 +126,16 @@ export function VoicePicker({ values, saved, disabled, speed = 1, onChange }: Pr
                 {!listed && <option value={savedVoice}>{savedVoice || "Mặc định"}</option>}
                 {own.length > 0 && (
                   <optgroup label={`Miền ${region}`}>
-                    {own.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                    {own.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
                   </optgroup>
                 )}
                 {other.length > 0 && (
                   <optgroup label="Vùng khác">
-                    {other.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                    {other.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
                   </optgroup>
                 )}
               </select>
-              <button className="btn" type="button" disabled={disabled || !values[field]}
+              <button className="btn" type="button" disabled={disabled || noCentral || !values[field]}
                 aria-label={`${active ? "Dừng nghe" : "Nghe thử"} giọng miền ${region}`} onClick={() => playPreview(field)}>
                 {active ? "Dừng nghe" : "Nghe thử"}
               </button>

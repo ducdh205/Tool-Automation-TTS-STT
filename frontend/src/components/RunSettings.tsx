@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Settings } from "../api";
+import { api, type Settings, type SttProvider, type TtsProvider, type VbeeHealth } from "../api";
+import { vbeeState } from "../vbee";
 import { usePreviewAudio } from "./usePreviewAudio";
 import { Icon } from "./Icon";
 import { Popover } from "./Popover";
+import { ProviderSwitch } from "./ProviderSwitch";
 import { ScoringGuide } from "./ScoringGuide";
+import { VbeeConnectDialog } from "./VbeeConnectDialog";
 import { VOICE_REGIONS, VoicePicker, type VoiceField } from "./VoicePicker";
 
-type RunValues = Pick<Settings, VoiceField | "voice_speed" | "wer_threshold" | "stt_timeout_s" | "reject_warn_ratio">;
+type VbeeVoiceField = `vbee_${VoiceField}`;
+type RunValues = Pick<Settings, VoiceField | "voice_speed" | "wer_threshold" | "stt_timeout_s" | "reject_warn_ratio">
+  & Partial<Pick<Settings, VbeeVoiceField | "tts_provider" | "stt_provider" | "vbee_app_id" | "vbee_token_set"
+    | "vbee_token_exp">>;
 type Field = VoiceField | "speed" | "wer" | "timeout" | "reject";
 
 /** Time-stretch range kept by the backend (tts/speed.py): beyond it the voice sounds smeared. */
@@ -20,8 +26,17 @@ interface Props {
   /** Audio sets that already exist: saving then asks whether to wipe their progress too. */
   setCount: number;
   /** `resetProgress`: the user chose to also wipe generated audio and results (rows are kept). */
-  onSave: (values: RunValues, resetProgress: boolean) => Promise<void>;
+  onSave: (values: Partial<RunValues>, resetProgress: boolean) => Promise<void>;
+  /** Vbee connection as /api/health last reported it. */
+  vbee?: VbeeHealth;
+  /** Switch the TTS / STT provider at once (not part of the Lưu cài đặt draft). */
+  onProviders?: (tts: TtsProvider, stt: SttProvider) => Promise<void>;
+  /** Vbee accepted new credentials: reload settings and health. */
+  onVbeeConnected?: () => void;
 }
+
+const TTS_OPTIONS: { value: TtsProvider; label: string }[] = [{ value: "vieneu", label: "VieNeu" }, { value: "vbee", label: "Vbee" }];
+const STT_OPTIONS: { value: SttProvider; label: string }[] = [{ value: "wyoming", label: "Wyoming" }, { value: "vbee", label: "Vbee" }];
 
 /** Stops a playing clip when the settings panel closes (the panel's open state lives in Popover). */
 function StopWhenClosed({ open, stop }: { open: boolean; stop: () => void }) {
@@ -33,10 +48,19 @@ function StopWhenClosed({ open, stop }: { open: boolean; stop: () => void }) {
 const pct = (ratio: number) => String(Number((ratio * 100).toPrecision(15)));
 
 /** Every run setting behind one summary button: the bar shows what is in effect, the panel edits it. */
-export function RunSettings({ settings, busy, saving, setCount, onSave }: Props) {
+export function RunSettings({ settings, busy, saving, setCount, onSave, vbee, onProviders, onVbeeConnected }: Props) {
   const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const tts: TtsProvider = settings.tts_provider ?? "vieneu";
+  const stt: SttProvider = settings.stt_provider ?? "wyoming";
+  // The voice rows edit the voices of the provider in use (Vbee keeps its own, so switching loses nothing).
+  const voiceKey = (f: VoiceField): VoiceField | VbeeVoiceField => (tts === "vbee" ? `vbee_${f}` : f);
+  const vbeeStatus = vbeeState(settings, vbee);
+  const voicesLocked = tts === "vbee" && !vbeeStatus.connected;
+  useEffect(() => { setDraft({}); }, [tts]);
   const closePanel = useRef<() => void>(() => {});
   const speedPreview = usePreviewAudio();
   const stopSpeedPreview = speedPreview.stop;
@@ -44,9 +68,9 @@ export function RunSettings({ settings, busy, saving, setCount, onSave }: Props)
   useEffect(() => { if (busy || saving) stopSpeedPreview(); }, [busy, saving, stopSpeedPreview]);
 
   const saved: Record<Field, string> = {
-    voice: settings.voice ?? "",
-    voice_trung: settings.voice_trung ?? "",
-    voice_nam: settings.voice_nam ?? "",
+    voice: settings[voiceKey("voice")] ?? "",
+    voice_trung: settings[voiceKey("voice_trung")] ?? "",
+    voice_nam: settings[voiceKey("voice_nam")] ?? "",
     speed: String(settings.voice_speed ?? 1),
     wer: pct(settings.wer_threshold),
     timeout: String(settings.stt_timeout_s),
@@ -81,9 +105,9 @@ export function RunSettings({ settings, busy, saving, setCount, onSave }: Props)
     setConfirming(false);
     try {
       await onSave({
-        voice: value("voice") || null,
-        voice_trung: value("voice_trung") || null,
-        voice_nam: value("voice_nam") || null,
+        [voiceKey("voice")]: value("voice") || null,
+        [voiceKey("voice_trung")]: value("voice_trung") || null,
+        [voiceKey("voice_nam")]: value("voice_nam") || null,
         voice_speed: Number(value("speed")),
         wer_threshold: ratio("wer", settings.wer_threshold),
         stt_timeout_s: Number(value("timeout")),
@@ -97,7 +121,23 @@ export function RunSettings({ settings, busy, saving, setCount, onSave }: Props)
   };
 
   const speedSummary = Number(value("speed")) === 1 ? "" : ` · ${value("speed")}x`;
-  const voiceSummary = VOICE_REGIONS.map(({ field }) => value(field) || "Mặc định").join(" / ") + speedSummary;
+  const voiceSummary = (tts === "vbee" ? "TTS Vbee"
+    : VOICE_REGIONS.map(({ field }) => value(field) || "Mặc định").join(" / ")) + speedSummary
+    + (stt === "vbee" ? " · STT Vbee" : "");
+  const switchProviders = async (nextTts: TtsProvider, nextStt: SttProvider) => {
+    if (!onProviders) return;
+    setError(null);
+    setSwitching(true);
+    speedPreview.stop();
+    try {
+      await onProviders(nextTts, nextStt);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSwitching(false);
+    }
+  };
+  const usesVbee = tts === "vbee" || stt === "vbee";
   // Preview at the draft speed so the user hears it before saving; an out-of-range draft plays normally.
   const draftSpeed = Number(value("speed"));
   const speedValid = value("speed").trim() !== "" && draftSpeed >= MIN_SPEED && draftSpeed <= MAX_SPEED;
@@ -120,9 +160,36 @@ export function RunSettings({ settings, busy, saving, setCount, onSave }: Props)
           closePanel.current = close;
           return (
           <div className="settings-panel">
+            <div className="provider-rows">
+              <div className="provider-row">
+                <span className="provider-label">Giọng đọc</span>
+                <ProviderSwitch label="Nguồn giọng đọc (TTS)" value={tts} options={TTS_OPTIONS}
+                  disabled={locked || switching || !onProviders} title={locked ? "Đang có tác vụ chạy, đợi xong rồi đổi" : undefined}
+                  onChange={(v) => void switchProviders(v, stt)} />
+              </div>
+              <div className="provider-row">
+                <span className="provider-label">STT kiểm audio</span>
+                <ProviderSwitch label="STT kiểm audio" value={stt} options={STT_OPTIONS}
+                  disabled={locked || switching || !onProviders} title={locked ? "Đang có tác vụ chạy, đợi xong rồi đổi" : undefined}
+                  onChange={(v) => void switchProviders(tts, v)} />
+              </div>
+              {usesVbee && (
+                <div className="provider-row">
+                  <span className={`tb-status ${vbeeStatus.level}`}>
+                    <span className={`dot ${vbeeStatus.level}`} />
+                    <span className="ellipsis">{vbeeStatus.label}</span>
+                  </span>
+                  <button className="link-btn" type="button" disabled={locked} onClick={() => setConnectOpen(true)}>Kết nối…</button>
+                </div>
+              )}
+            </div>
+            {connectOpen && (
+              <VbeeConnectDialog appId={settings.vbee_app_id ?? ""} tokenSet={!!settings.vbee_token_set}
+                onClose={() => setConnectOpen(false)} onConnected={() => onVbeeConnected?.()} />
+            )}
             <VoicePicker values={{ voice: value("voice"), voice_trung: value("voice_trung"), voice_nam: value("voice_nam") }}
               saved={{ voice: saved.voice, voice_trung: saved.voice_trung, voice_nam: saved.voice_nam }}
-              disabled={locked || !open} speed={previewSpeed}
+              disabled={locked || !open || voicesLocked} speed={previewSpeed} provider={tts} hasCentral={vbee?.has_central ?? true}
               onChange={(f, v) => { if (f === "voice") speedPreview.stop(); edit(f)(v); }} />
             <StopWhenClosed open={open} stop={stopSpeedPreview} />
             <div className="settings-grid">
@@ -142,7 +209,7 @@ export function RunSettings({ settings, busy, saving, setCount, onSave }: Props)
                     aria-valuetext={speedLabel}
                     onChange={(e) => { speedPreview.stop(); edit("speed")(String(Number(e.target.value))); }} />
                   <span className="muted small" aria-hidden="true">{MAX_SPEED}x</span>
-                  <button className="btn" type="button" disabled={locked || !open || !speedValid || !value("voice")}
+                  <button className="btn" type="button" disabled={locked || !open || voicesLocked || !speedValid || !value("voice")}
                     aria-label={speedPreview.active ? "Dừng nghe tốc độ giọng" : "Nghe thử tốc độ giọng"}
                     title={`Nghe giọng miền Bắc (${value("voice") || "chưa chọn"}) ở tốc độ ${value("speed")}x`}
                     onClick={() => void speedPreview.toggle(api.voicePreviewUrl(value("voice"), draftSpeed))}>

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { api } from "../api";
 import { RunSettings } from "./RunSettings";
 
 const settings = {
@@ -67,4 +68,64 @@ describe("RunSettings speed preview", () => {
     fireEvent.change(panel.getByRole("slider", { name: "Tốc độ giọng (x)" }), { target: { value: "0.9" } });
     expect(FakeAudio.paused).toBe(1);
   });
+});
+
+describe("RunSettings providers", () => {
+  const vbeeSettings = {
+    ...settings, tts_provider: "vbee" as const, stt_provider: "wyoming" as const,
+    vbee_app_id: "app", vbee_token_set: true, vbee_token_exp: null,
+    vbee_voice: "hn_a", vbee_voice_trung: null, vbee_voice_nam: null,
+  };
+  const ok = { ok: true, message: "Đã kết nối Vbee", token_exp: null, has_central: true };
+
+  function open(props: Partial<Parameters<typeof RunSettings>[0]> = {}) {
+    render(<RunSettings settings={vbeeSettings} busy={false} saving={false} setCount={0} onSave={async () => {}}
+      vbee={ok} onProviders={async () => {}} onVbeeConnected={() => {}} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: /TTS Vbee/ }));
+    return within(screen.getByRole("dialog", { name: "Cài đặt chạy" }));
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("switching TTS to VieNeu calls the provider API with the current STT", async () => {
+    const onProviders = vi.fn(async () => {});
+    const panel = open({ onProviders });
+    fireEvent.click(panel.getByRole("button", { name: "VieNeu" }));
+    expect(onProviders).toHaveBeenCalledWith("vieneu", "wyoming");
+    const sttVbee = within(panel.getByRole("radiogroup", { name: "STT kiểm audio" })).getByRole("button", { name: "Vbee" });
+    await waitFor(() => expect((sttVbee as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(sttVbee);
+    expect(onProviders).toHaveBeenLastCalledWith("vbee", "vbee");
+  });
+
+  it("edits and saves the Vbee voice fields, not the VieNeu ones", async () => {
+    vi.spyOn(api, "voices").mockResolvedValue([{ id: "hn_a", label: "HN - A", region: "Bắc" },
+      { id: "hn_b", label: "HN - B", region: "Bắc" }]);
+    const onSave = vi.fn(async () => {});
+    const panel = open({ onSave });
+    const bac = panel.getByLabelText("Miền Bắc") as HTMLSelectElement;
+    expect(bac.value).toBe("hn_a");
+    fireEvent.focus(bac);
+    await waitFor(() => expect(within(bac).getByRole("option", { name: "HN - B" })).toBeTruthy());
+    fireEvent.change(bac, { target: { value: "hn_b" } });
+    fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const [values] = onSave.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(values).toMatchObject({ vbee_voice: "hn_b", vbee_voice_trung: null, vbee_voice_nam: null });
+    expect(values).not.toHaveProperty("voice");
+  });
+
+  it("greys the voices until Vbee is connected and shows the status", () => {
+    const panel = open({ settings: { ...vbeeSettings, vbee_token_set: false }, vbee: undefined });
+    expect((panel.getByLabelText("Miền Bắc") as HTMLSelectElement).disabled).toBe(true);
+    expect(panel.getByText("Chưa kết nối Vbee")).toBeTruthy();
+    expect(panel.getByRole("button", { name: "Kết nối…" })).toBeTruthy();
+  });
+
+  it("opens the connect dialog", () => {
+    const panel = open();
+    fireEvent.click(panel.getByRole("button", { name: "Kết nối…" }));
+    expect(screen.getByRole("dialog", { name: "Kết nối Vbee" })).toBeTruthy();
+  });
+
 });
