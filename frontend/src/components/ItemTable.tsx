@@ -122,6 +122,10 @@ export function ItemTable({
     count: items.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ROW_H,
+    // Key measured heights by item, matching React's `key`: when filtering/re-runs shift rows, React reuses each
+    // row's element (same size, so no ResizeObserver callback), and an index-keyed cache would hand a tall row
+    // the height of whatever row used to sit at that index — rows then overlap.
+    getItemKey: (i) => items[i].id,
     // Rows grow to fit wrapped text; fall back to the base height where layout is unavailable (tests).
     measureElement: (el) => Math.max(ROW_H, el.getBoundingClientRect().height),
     overscan: 12,
