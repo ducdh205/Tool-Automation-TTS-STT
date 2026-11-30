@@ -21,7 +21,7 @@ from tts_stt_tool.device.wda_launcher import WdaLauncher
 from tts_stt_tool.jobs.runner import JobRunner
 from tts_stt_tool.store.db import Store
 from tts_stt_tool.stt.server_manager import REPO_ROOT, WyomingServerManager, default_wyoming_launch
-from tts_stt_tool.stt.wyoming_client import SttEngine, WyomingStt
+from tts_stt_tool.stt.wyoming_client import SttEngine
 from tts_stt_tool.tts.base import TtsEngine, VoiceInfo
 from tts_stt_tool.tts.cache import AudioCache
 from tts_stt_tool.tts.gpu import GpuSetup
@@ -52,6 +52,28 @@ class AppContext:
     busy_serials: set[str] = field(default_factory=set)  # phones driven by a running block 2 job
     gpu: GpuSetup = field(default_factory=GpuSetup)  # NVIDIA / torch CUDA checks + installer
     exports: dict[str, tuple[Path, str]] = field(default_factory=dict)  # one-time token -> (zip, download name)
+    engines: dict[tuple[str, str], Any] = field(default_factory=dict)  # ("tts"|"stt", provider) -> engine, see providers.py
+    vbee_transport: Any = None  # httpx transport for Vbee calls (tests inject a mock)
+    vbee_status: dict[str, Any] = field(default_factory=lambda: {"ok": None, "message": None})
+    voices_mode: Any = None  # the TTS engine mode ctx.voices was listed in (Vbee drops to fewer voices in sync)
+
+    def start_wyoming(self) -> None:
+        """Start the reference STT server in the background; /health shows a failure."""
+        if self.wyoming is None:
+            return
+        wyoming = self.wyoming
+
+        async def start() -> None:
+            try:
+                await wyoming.ensure_running()
+                self.wyoming_error = None
+            except Exception as e:  # app keeps running; /health shows it
+                self.wyoming_error = str(e)
+                _LOG.error("wyoming: %s", e)
+
+        task = asyncio.create_task(start())
+        self.background.add(task)
+        task.add_done_callback(self.background.discard)
 
     @property
     def profiles_dir(self) -> Path:
@@ -109,27 +131,37 @@ def create_app(
     player: Any = None,
     gpu: GpuSetup | None = None,
     ios: IosHub | None = None,
+    vbee_transport: Any = None,
 ) -> FastAPI:
     from tts_stt_tool.api.routes import router
     from tts_stt_tool.api.ws import ws_router
+    from tts_stt_tool.providers import STT_PROVIDERS, TTS_PROVIDERS, use_providers
 
-    if tts is None:
-        from tts_stt_tool.tts.vieneu_engine import VieneuEngine
-
-        tts = VieneuEngine(device=settings.tts_device)
+    if settings.tts_provider not in TTS_PROVIDERS:  # hand-edited settings.json
+        settings.tts_provider = "vieneu"
+    if settings.stt_provider not in STT_PROVIDERS:
+        settings.stt_provider = "wyoming"
+    engines: dict[tuple[str, str], Any] = {}
+    if tts is not None:  # tests inject engines for the provider in use
+        engines[("tts", settings.tts_provider)] = tts
+    if stt is not None:
+        engines[("stt", settings.stt_provider)] = stt
     ctx = AppContext(
         settings=settings,
         store=Store(settings.data_dir / "tool.db"),
         cache=AudioCache(settings.data_dir / "audio"),
         voice_preview_cache=AudioCache(settings.data_dir / "voice-previews"),
         runner=JobRunner(),
-        tts=tts,
-        stt=stt or WyomingStt(settings.wyoming_host, settings.wyoming_port, settings.stt_timeout_s),
+        tts=tts,  # type: ignore[arg-type]  # set by use_providers below
+        stt=stt,  # type: ignore[arg-type]
         wyoming=_wyoming_manager(settings) if manage_wyoming else None,
         device_factory=device_factory,
         player=player,
         gpu=gpu or GpuSetup(),
+        engines=engines,
+        vbee_transport=vbee_transport,
     )
+    use_providers(ctx, settings.tts_provider, settings.stt_provider)
     if ios is not None:
         ctx.ios = ios
     elif device_factory is None:  # tests inject a fake phone: never touch a real iPhone there
@@ -143,16 +175,12 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if ctx.wyoming is not None:
-            async def start() -> None:
-                try:
-                    await ctx.wyoming.ensure_running()
-                    ctx.wyoming_error = None
-                except Exception as e:  # app keeps running; /health shows it
-                    ctx.wyoming_error = str(e)
-                    _LOG.error("wyoming: %s", e)
+        if ctx.settings.stt_provider == "wyoming":  # Vbee STT needs no local server
+            ctx.start_wyoming()
+        from tts_stt_tool.providers import refresh_vbee_status, vbee_ready
 
-            task = asyncio.create_task(start())
+        if vbee_ready(ctx):
+            task = asyncio.create_task(refresh_vbee_status(ctx))
             ctx.background.add(task)
             task.add_done_callback(ctx.background.discard)
         yield

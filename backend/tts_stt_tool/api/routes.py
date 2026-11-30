@@ -30,6 +30,7 @@ from tts_stt_tool.jobs.runner import JobBusyError
 from tts_stt_tool.jobs.runner import Lane as JobLane
 from tts_stt_tool.pipeline.block1 import run_generate, run_verify
 from tts_stt_tool.pipeline.block2 import Lane, run_block2_multi
+from tts_stt_tool import providers
 from tts_stt_tool.report.audio_set_zip import PackError, build_audio_set_zip, import_audio_set_zip, pack_name
 from tts_stt_tool.report.device_label import device_tag
 from tts_stt_tool.report.excel import build_block1_report, export_block1_csv
@@ -39,6 +40,7 @@ from tts_stt_tool.store.db import ItemStatus
 from tts_stt_tool.stt.wyoming_client import WyomingStt
 from tts_stt_tool.tts.base import VoiceInfo
 from tts_stt_tool.tts.speed import MAX_SPEED, MIN_SPEED
+from tts_stt_tool.vbee.client import VbeeError, jwt_exp
 
 router = APIRouter()
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -345,6 +347,11 @@ def _require_lane_free(ctx: AppContext, lane: JobLane, set_id: int, exclusive: b
         raise HTTPException(409, str(e)) from e
 
 
+def _require_provider_ready(ctx: AppContext, provider: str) -> None:
+    if provider == "vbee" and not providers.vbee_ready(ctx):
+        raise HTTPException(409, providers.NOT_CONNECTED)
+
+
 def _start(ctx: AppContext, name: str, job, set_id: int, exclusive: bool = False) -> dict[str, str]:
     """Start a Block 1 job beside a Block 2 job; ``exclusive`` (Sinh lại) waits for Block 2 on this set."""
     try:
@@ -359,6 +366,7 @@ async def start_generate(request: Request, set_id: int, body: ItemIdsIn | None =
     ctx = ctx_of(request)
     _require_set(ctx, set_id)
     _require_lane_free(ctx, "block1", set_id)
+    _require_provider_ready(ctx, ctx.settings.tts_provider)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_generate(set_id, ids):
         raise HTTPException(422, "Không có câu nào cần sinh audio")
@@ -374,6 +382,7 @@ async def start_regenerate(request: Request, set_id: int, body: ItemIdsIn | None
     ctx = ctx_of(request)
     _require_set(ctx, set_id)
     _require_lane_free(ctx, "block1", set_id, exclusive=True)  # swaps WAVs a Block 2 run may be playing
+    _require_provider_ready(ctx, ctx.settings.tts_provider)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_regenerate(set_id, ids):
         raise HTTPException(422, "Không có câu nào để sinh lại")
@@ -390,12 +399,13 @@ async def start_verify(request: Request, set_id: int, body: ItemIdsIn | None = N
     ctx = ctx_of(request)
     _require_set(ctx, set_id)
     _require_lane_free(ctx, "block1", set_id)
+    _require_provider_ready(ctx, ctx.settings.stt_provider)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_verify(set_id, ids):
         raise HTTPException(422, "Không có câu nào có audio để verify")
 
     async def job(emit, cancel) -> None:
-        if ctx.wyoming is not None:
+        if ctx.wyoming is not None and ctx.settings.stt_provider == "wyoming":
             await ctx.wyoming.ensure_running()
         await run_verify(ctx.store, set_id, ctx.stt, ctx.settings, emit, cancel, item_ids=ids)
 
@@ -498,23 +508,31 @@ def put_settings(request: Request, body: SettingsIn) -> dict[str, Any]:
             continue
         setattr(ctx.settings, k, v)
     save_settings(ctx.settings)
-    if isinstance(ctx.stt, WyomingStt):  # apply without restart
-        ctx.stt.host = ctx.settings.wyoming_host
-        ctx.stt.port = ctx.settings.wyoming_port
-        ctx.stt.timeout_s = ctx.settings.stt_timeout_s
+    for engine in ctx.engines.values():  # apply without restart, also to the provider not in use
+        if isinstance(engine, WyomingStt):
+            engine.host = ctx.settings.wyoming_host
+            engine.port = ctx.settings.wyoming_port
+        if hasattr(engine, "timeout_s"):
+            engine.timeout_s = ctx.settings.stt_timeout_s
     return public_settings(ctx.settings)
 
 
 async def _available_voices(ctx: AppContext) -> list[VoiceInfo]:
-    if ctx.voices is None:
+    _require_provider_ready(ctx, ctx.settings.tts_provider)
+    mode = getattr(ctx.tts, "mode", None)  # Vbee drops to its sync voices when async is refused
+    if ctx.voices is None or ctx.voices_mode != mode:
         async with ctx.voice_lock:
-            if ctx.voices is None:
-                ctx.voices = await asyncio.to_thread(ctx.tts.voices)
+            if ctx.voices is None or ctx.voices_mode != mode:
+                try:
+                    ctx.voices = await asyncio.to_thread(ctx.tts.voices)
+                except VbeeError as e:
+                    raise HTTPException(502, str(e)) from e
+                ctx.voices_mode = mode
     return ctx.voices
 
 
 @router.get("/voices")
-async def voices(request: Request) -> list[dict[str, str]]:
+async def voices(request: Request) -> list[dict[str, Any]]:
     return [v.__dict__ for v in await _available_voices(ctx_of(request))]
 
 
@@ -523,14 +541,66 @@ async def voice_preview(request: Request, voice_id: str,
                         speed: float = Query(default=1.0, ge=MIN_SPEED, le=MAX_SPEED)) -> FileResponse:
     ctx = ctx_of(request)
     if not any(voice.id == voice_id for voice in await _available_voices(ctx)):
-        raise HTTPException(404, "Giọng VieNeu này không có sẵn")
+        raise HTTPException(404, "Giọng này không có sẵn")
     async with ctx.voice_lock:
-        path = await ctx.voice_preview_cache.get_or_synthesize(ctx.tts, VOICE_PREVIEW_TEXT, voice_id, attempt=0,
-                                                               speed=speed)
+        try:
+            path = await ctx.voice_preview_cache.get_or_synthesize(ctx.tts, VOICE_PREVIEW_TEXT, voice_id, attempt=0,
+                                                                   speed=speed)
+        except VbeeError as e:
+            raise HTTPException(502, str(e)) from e
     return FileResponse(path, media_type="audio/wav")
 
 
+# -- providers (VieNeu / Wyoming / Vbee) ---------------------------------------
+class ProvidersIn(BaseModel):
+    tts: Literal["vieneu", "vbee"]
+    stt: Literal["wyoming", "vbee"]
+
+
+@router.put("/providers")
+async def put_providers(request: Request, body: ProvidersIn) -> dict[str, Any]:
+    ctx = ctx_of(request)
+    if ctx.runner.busy() is not None:
+        raise HTTPException(409, "Đang có tác vụ chạy, đợi xong rồi đổi")
+    start_wyoming = body.stt == "wyoming" and ctx.settings.stt_provider != "wyoming"
+    providers.use_providers(ctx, body.tts, body.stt)
+    save_settings(ctx.settings)
+    if start_wyoming:
+        ctx.start_wyoming()
+    return public_settings(ctx.settings)
+
+
+class VbeeTestIn(BaseModel):
+    app_id: str | None = None
+    token: str | None = None
+
+
+@router.post("/vbee/test")
+async def test_vbee(request: Request, body: VbeeTestIn) -> dict[str, Any]:
+    """Check App-Id + Token (blank = the saved one); saved only when Vbee accepts them."""
+    ctx = ctx_of(request)
+    app_id = (body.app_id or "").strip() or ctx.settings.vbee_app_id
+    token = (body.token or "").strip() or ctx.settings.vbee_token
+    if not app_id or not token:
+        return {"ok": False, "message": providers.NEED_CREDENTIALS, "token_exp": None}
+    ok, message = await providers.check_vbee(ctx, app_id, token)
+    if ok:
+        ctx.settings.vbee_app_id, ctx.settings.vbee_token = app_id, token
+        save_settings(ctx.settings)
+        ctx.voices = None
+        ctx.vbee_status = {"ok": True, "message": message}
+    return {"ok": ok, "message": message, "token_exp": jwt_exp(token) if ok else None}
+
+
 # -- TTS device (CPU / GPU) ----------------------------------------------------
+VBEE_NO_DEVICE = "Vbee sinh audio trên máy chủ Vbee, không dùng CPU/GPU của máy này"
+
+
+def _require_local_tts(ctx: AppContext) -> None:
+    if ctx.settings.tts_provider == "vbee":
+        raise HTTPException(409, VBEE_NO_DEVICE)
+
+
 async def _tts_device_json(ctx: AppContext, refresh: bool = False) -> dict[str, Any]:
     probe = await ctx.gpu.probe(refresh=refresh)
     return {
@@ -565,6 +635,7 @@ class TtsDeviceIn(BaseModel):
 @router.put("/tts/device")
 async def put_tts_device(request: Request, body: TtsDeviceIn) -> dict[str, Any]:
     ctx = ctx_of(request)
+    _require_local_tts(ctx)
     if ctx.runner.busy() is not None:  # the model is reloaded on switch; never under a running job
         raise HTTPException(409, "Đang có tác vụ chạy, đợi xong rồi đổi")
     if body.device == "cuda":
@@ -581,6 +652,7 @@ async def put_tts_device(request: Request, body: TtsDeviceIn) -> dict[str, Any]:
 @router.post("/tts/install-cuda")
 async def install_cuda(request: Request) -> dict[str, Any]:
     ctx = ctx_of(request)
+    _require_local_tts(ctx)
     if not (await ctx.gpu.probe()).nvidia:
         raise HTTPException(400, "Máy không có GPU NVIDIA")
 
@@ -1021,4 +1093,6 @@ async def health(request: Request) -> dict[str, Any]:
 
         up = await port_open(ctx.settings.wyoming_host, ctx.settings.wyoming_port, 0.5)
     return {"wyoming": up, "wyoming_error": ctx.wyoming_error, "gpu": (await ctx.gpu.probe()).torch_cuda,
-            "job": ctx.runner.busy(), "jobs": ctx.runner.jobs()}
+            "job": ctx.runner.busy(), "jobs": ctx.runner.jobs(),
+            "tts_provider": ctx.settings.tts_provider, "stt_provider": ctx.settings.stt_provider,
+            "vbee": providers.vbee_health(ctx)}
