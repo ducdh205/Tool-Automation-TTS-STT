@@ -326,3 +326,98 @@ def test_generate_uses_the_voice_of_each_rows_region(env):
     asyncio.run(run_generate(store, set_id, VoiceTts(), cache, settings, lambda e: None, asyncio.Event()))
     assert used == {"một": "Bắc-voice", "hai": "Bắc-voice", "ba": "Trung-voice", "bốn": "Nam-voice",
                     "năm": "Bắc-voice", "sáu": "Bắc-voice"}
+
+
+
+# -- Vbee: stop early, voice names ------------------------------------------------
+from tts_stt_tool.vbee.client import VbeeAuthError, VbeeError  # noqa: E402
+
+
+class FailingTts(FakeTts):
+    """Raises ``errors[text]`` for the texts listed, speaks the rest."""
+
+    def __init__(self, errors):
+        super().__init__()
+        self.errors = errors
+
+    def synthesize(self, text, voice, attempt):
+        if text in self.errors:
+            raise self.errors[text]
+        return super().synthesize(text, voice, attempt)
+
+
+async def test_generate_stops_on_vbee_auth_error(env):
+    store, settings, cache = env
+    texts = ["v1", "v2", "v3", "v4", "v5"]
+    set_id = make_set(store, texts)
+    tts = FailingTts({"v2": VbeeAuthError("UNAUTHORIZED", 401, "Unauthorized")})
+    events = await generate(store, set_id, tts, cache, settings)
+    errors = [e for e in events if e.kind == "error"]
+    assert len(errors) == 1 and errors[0].message == "Dừng: Token/App-Id Vbee không hợp lệ hoặc đã hết hạn"
+    assert events[-1].kind == "error"
+    assert store.summary(set_id) == {ItemStatus.GENERATED.value: 1, ItemStatus.ERROR.value: 1,
+                                     ItemStatus.PENDING.value: 3}
+
+
+async def test_generate_stops_after_three_same_vbee_errors(env):
+    store, settings, cache = env
+    texts = ["w1", "w2", "w3", "w4", "w5"]
+    set_id = make_set(store, texts)
+    err = VbeeError("BAD_REQUEST", 400, "Không đủ ký tự")
+    events = await generate(store, set_id, FailingTts({t: err for t in texts}), cache, settings)
+    assert events[-1].kind == "error" and events[-1].message == "Dừng sau 3 lỗi Vbee liên tiếp: Không đủ ký tự"
+    assert store.summary(set_id) == {ItemStatus.ERROR.value: 3, ItemStatus.PENDING.value: 2}
+
+
+async def test_different_vbee_errors_do_not_stop(env):
+    store, settings, cache = env
+    texts = ["x1", "x2", "x3", "x4"]
+    set_id = make_set(store, texts)
+    errs = {t: VbeeError("BAD_REQUEST", 400, f"lỗi {t}") for t in texts[:3]}
+    events = await generate(store, set_id, FailingTts(errs), cache, settings)
+    assert events[-1].kind == "done"
+    assert store.summary(set_id) == {ItemStatus.ERROR.value: 3, ItemStatus.GENERATED.value: 1}
+
+
+async def test_success_resets_the_vbee_error_streak(env):
+    store, settings, cache = env
+    texts = ["y1", "y2", "y3", "y4", "y5"]
+    set_id = make_set(store, texts)
+    err = VbeeError("BAD_REQUEST", 400, "giống nhau")
+    events = await generate(store, set_id, FailingTts({"y1": err, "y2": err, "y4": err, "y5": err}), cache, settings)
+    assert events[-1].kind == "done"
+
+
+async def test_verify_stops_on_auth_stt_error(env):
+    store, settings, cache = env
+    texts = ["z1", "z2", "z3"]
+    set_id = make_set(store, texts)
+    tts = FakeTts()
+    await generate(store, set_id, tts, cache, settings)
+    err = SttError("Token/App-Id Vbee không hợp lệ hoặc đã hết hạn", auth=True)
+    events = await verify(store, set_id, ScriptedStt({t: [err] for t in texts}, tts), settings)
+    assert events[-1].kind == "error" and "Token/App-Id Vbee" in events[-1].message
+    assert store.summary(set_id) == {ItemStatus.ERROR.value: 1, ItemStatus.GENERATED.value: 2}
+
+
+async def test_generate_with_vbee_uses_vbee_voices_and_records_names(env):
+    store, settings, cache = env
+    set_id = make_set(store, ["n1"])
+    settings.tts_provider = "vbee"
+    settings.vbee_voice = "hn_female_ngochuyen_full_48k-fhg"
+
+    class NamedTts(FakeTts):
+        used: list[str] = []
+
+        def synthesize(self, text, voice, attempt):
+            self.used.append(voice)
+            return super().synthesize(text, voice, attempt)
+
+        def label_for(self, voice_id):
+            return {"hn_female_ngochuyen_full_48k-fhg": "HN - Ngọc Huyền"}.get(voice_id)
+
+    tts = NamedTts()
+    await generate(store, set_id, tts, cache, settings)
+    s = store.get_audio_set(set_id)
+    assert tts.used == ["hn_female_ngochuyen_full_48k-fhg"] and s["voice"] == "hn_female_ngochuyen_full_48k-fhg"
+    assert s["voice_names"] == {"hn_female_ngochuyen_full_48k-fhg": "HN - Ngọc Huyền"}

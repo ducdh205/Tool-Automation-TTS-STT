@@ -15,17 +15,28 @@ from typing import Any
 import soundfile as sf
 
 from tts_stt_tool.compare.score import compare
-from tts_stt_tool.config import Settings
+from tts_stt_tool.config import Settings, active_voices
 from tts_stt_tool.jobs.runner import Emit, ProgressEvent
 from tts_stt_tool.store.db import ItemStatus, Store
 from tts_stt_tool.stt.wyoming_client import SttEngine, SttError
 from tts_stt_tool.tts.base import TtsEngine
 from tts_stt_tool.tts.cache import AudioCache
 from tts_stt_tool.tts.regions import voice_for
+from tts_stt_tool.vbee.client import VbeeAuthError, VbeeError
 
 _LOG = logging.getLogger(__name__)
 MAX_CONSECUTIVE_ERRORS = 3
 MISSING_AUDIO = "Không tìm thấy file audio — bấm Sinh lại"
+VBEE_BAD_CREDENTIALS = "Token/App-Id Vbee không hợp lệ hoặc đã hết hạn"
+
+
+def _voice_names(tts: TtsEngine, voices: dict[str, str | None]) -> dict[str, str] | None:
+    """Display names of the set's voices when the engine's ids are codes (Vbee), for reports."""
+    label_for = getattr(tts, "label_for", None)
+    if label_for is None:
+        return None
+    names = {v: label_for(v) for v in voices.values() if v}
+    return {k: n for k, n in names.items() if n} or None
 
 
 def _still_queued(queue_query: Callable[[list[int]], list[dict[str, Any]]], item_id: int) -> dict[str, Any] | None:
@@ -48,12 +59,13 @@ async def run_generate(
 ) -> None:
     # Always speak with the voices currently saved in Settings (not the ones captured at import),
     # and record them on the set so its header matches the audio being produced.
-    voices = {"voice": settings.voice, "voice_trung": settings.voice_trung, "voice_nam": settings.voice_nam}
+    voices = active_voices(settings)
     if store.get_audio_set(audio_set_id) is not None:
-        store.set_voices(audio_set_id, **voices)
+        store.set_voices(audio_set_id, **voices, voice_names=_voice_names(tts, voices))
     query = store.items_for_regenerate if regenerate else store.items_for_generate
     todo = query(audio_set_id, item_ids)
     total = len(todo)
+    streak: tuple[tuple[str, str] | None, int] = (None, 0)  # same Vbee error on consecutive rows
     for done, queued in enumerate(todo):
         if cancel.is_set():
             emit(ProgressEvent("", "cancelled", done, total))
@@ -69,6 +81,21 @@ async def run_generate(
             path = await cache.get_or_synthesize(tts, text, voice, attempt, speed=settings.voice_speed)
             if not store.record_generated(item["id"], str(path), attempt + 1, text_tts=text):
                 _LOG.info("block1 item %s edited while synthesizing; audio dropped", item["id"])
+            streak = (None, 0)
+        except VbeeError as e:  # cloud TTS: a bad token or a repeated refusal (no credits) stops the job
+            _LOG.warning("block1 item %s Vbee failed: %s", item["id"], e)
+            store.record_error(item["id"], str(e), text_tts=text)
+            key = (e.code, e.message)
+            streak = (key, streak[1] + 1 if streak[0] == key else 1)
+            stop = None
+            if isinstance(e, VbeeAuthError):
+                stop = f"Dừng: {VBEE_BAD_CREDENTIALS}"
+            elif streak[1] >= MAX_CONSECUTIVE_ERRORS:
+                stop = f"Dừng sau {MAX_CONSECUTIVE_ERRORS} lỗi Vbee liên tiếp: {e}"
+            if stop:
+                emit(ProgressEvent("", "item", done + 1, total, item=store.get_item(item["id"])))
+                emit(ProgressEvent("", "error", done + 1, total, message=stop))
+                return
         except Exception as e:  # per-item problem (TTS failure, bad text): mark and continue
             _LOG.warning("block1 item %s synthesis failed: %s", item["id"], e)
             store.record_error(item["id"], str(e) or type(e).__name__, text_tts=text)
@@ -113,10 +140,11 @@ async def run_verify(
             _LOG.warning("block1 item %s STT failed: %s", item["id"], e)
             store.record_error(item["id"], str(e), text_tts=text)
             consecutive_stt_errors += 1
-            if consecutive_stt_errors >= MAX_CONSECUTIVE_ERRORS:
+            if e.auth or consecutive_stt_errors >= MAX_CONSECUTIVE_ERRORS:
                 emit(ProgressEvent("", "item", done + 1, total, item=store.get_item(item["id"])))
-                emit(ProgressEvent("", "error", done + 1, total,
-                                   message=f"Dừng sau {MAX_CONSECUTIVE_ERRORS} lỗi STT liên tiếp: {e}"))
+                message = (f"Dừng: {e}" if e.auth
+                           else f"Dừng sau {MAX_CONSECUTIVE_ERRORS} lỗi STT liên tiếp: {e}")
+                emit(ProgressEvent("", "error", done + 1, total, message=message))
                 return
         except Exception as e:  # unreadable audio file etc.: mark and continue
             _LOG.warning("block1 item %s verify failed: %s", item["id"], e)

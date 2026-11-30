@@ -93,3 +93,13 @@ def test_unknown_voice_surfaces_vbee_error():
     eng = engine(FakeClient(async_error=VbeeError("BAD_REQUEST", 400, "voiceCode không tồn tại")))
     with pytest.raises(VbeeError, match="voiceCode không tồn tại"):
         eng.synthesize("x", "gone", 0, speed=1.0)
+
+
+def test_label_for_loads_the_voice_list_once_when_needed():
+    fake = FakeClient([v("hn_a", "HN - A")])
+    calls = []
+    original = fake.voices
+    fake.voices = lambda: (calls.append(1), original())[1]
+    eng = engine(fake)
+    assert eng.label_for("hn_a") == "HN - A" and eng.label_for("zz") is None
+    assert calls == [1]

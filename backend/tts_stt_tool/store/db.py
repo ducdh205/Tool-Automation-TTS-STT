@@ -156,7 +156,7 @@ class Store:
             # databases created before these columns
             for table, added in (("app_results", ("text_tts_snap", "audio_snap", "screenshot_path")),
                                  ("items", ("form_json",)),
-                                 ("audio_sets", ("voice_trung", "voice_nam"))):
+                                 ("audio_sets", ("voice_trung", "voice_nam", "voice_names"))):
                 cols = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
                 for col in added:
                     if col not in cols:
@@ -221,10 +221,13 @@ class Store:
             c.execute("UPDATE audio_sets SET source_path=?, header_row=? WHERE id=?",
                       (source_path, header_row, audio_set_id))
 
-    def set_voices(self, audio_set_id: int, voice: str | None, voice_trung: str | None, voice_nam: str | None) -> None:
+    def set_voices(self, audio_set_id: int, voice: str | None, voice_trung: str | None, voice_nam: str | None,
+                   voice_names: dict[str, str] | None = None) -> None:
+        """``voice_names``: display name per voice id, for engines whose ids are codes (Vbee)."""
+        names = json.dumps(voice_names, ensure_ascii=False) if voice_names else None
         with self._conn() as c:
-            c.execute("UPDATE audio_sets SET voice=?, voice_trung=?, voice_nam=? WHERE id=?",
-                      (voice, voice_trung, voice_nam, audio_set_id))
+            c.execute("UPDATE audio_sets SET voice=?, voice_trung=?, voice_nam=?, voice_names=? WHERE id=?",
+                      (voice, voice_trung, voice_nam, names, audio_set_id))
 
     def list_audio_sets(self) -> list[dict[str, Any]]:
         with self._conn() as c:
@@ -233,6 +236,7 @@ class Store:
         for r in rows:
             d = dict(r)
             d["sheets"] = json.loads(d.pop("sheets_json"))
+            d["voice_names"] = json.loads(d["voice_names"]) if d.get("voice_names") else None
             out.append(d)
         return out
 

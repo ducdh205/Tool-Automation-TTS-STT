@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import threading
 from typing import Callable
 
@@ -13,6 +14,7 @@ from tts_stt_tool.tts.base import VoiceInfo
 from tts_stt_tool.tts.speed import MAX_SPEED, MIN_SPEED
 from tts_stt_tool.vbee.client import VbeeClient, VbeeWebhookRejected
 
+_LOG = logging.getLogger(__name__)
 _REGIONS = {"hn": "Bắc", "hue": "Trung", "sg": "Nam"}
 # The only voices Vbee's realtime (sync) TTS speaks, per its docs; none of them is central.
 SYNC_VOICES = (
@@ -66,6 +68,13 @@ class VbeeTts:
         return out
 
     def label_for(self, voice_id: str) -> str | None:
+        """Display name of a voice code (for reports); lists the voices once if not done yet."""
+        if not self._labels:
+            try:
+                self.voices()
+            except Exception as e:  # a report still works with the bare code
+                _LOG.warning("vbee voices for labels: %s", e)
+                self._labels = {"": ""}  # do not retry on every call
         return self._labels.get(voice_id)
 
     def synthesize(self, text: str, voice: str, attempt: int, speed: float = 1.0) -> tuple[np.ndarray, int]:
