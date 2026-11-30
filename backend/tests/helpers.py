@@ -47,3 +47,17 @@ def build_mini_form(path: Path) -> Path:
     return path
 
 
+
+
+def make_jwt(exp=None, **claims):
+    """A JWT-shaped string (unsigned) whose payload carries ``exp`` and ``claims``."""
+    import base64
+    import json
+
+    def part(obj):
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    payload = dict(claims)
+    if exp is not None:
+        payload["exp"] = exp
+    return f"{part({'alg': 'HS256'})}.{part(payload)}.sig"

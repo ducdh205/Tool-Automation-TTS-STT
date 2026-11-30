@@ -58,3 +58,25 @@ def test_tts_device_default_and_roundtrip(tmp_path):
     s.tts_device = "cuda"
     save_settings(s)
     assert load_settings(tmp_path).tts_device == "cuda"
+
+
+def test_active_voices_follow_provider(tmp_path):
+    from tts_stt_tool.config import active_voices
+
+    s = Settings(data_dir=tmp_path, voice="A", vbee_voice="hn_x", vbee_voice_nam="sg_y")
+    assert active_voices(s) == {"voice": "A", "voice_trung": "Quang Sơn", "voice_nam": "Thùy Dung"}
+    s.tts_provider = "vbee"
+    assert active_voices(s) == {"voice": "hn_x", "voice_trung": None, "voice_nam": "sg_y"}
+
+
+def test_public_settings_hides_token(tmp_path):
+    from backend.tests.helpers import make_jwt
+    from tts_stt_tool.config import public_settings
+
+    s = Settings(data_dir=tmp_path, vbee_token=make_jwt(exp=1800000000))
+    pub = public_settings(s)
+    assert "vbee_token" not in pub
+    assert pub["vbee_token_set"] is True and pub["vbee_token_exp"] == 1800000000
+    empty = public_settings(Settings(data_dir=tmp_path))
+    assert empty["vbee_token_set"] is False and empty["vbee_token_exp"] is None
+    assert empty["tts_provider"] == "vieneu" and empty["stt_provider"] == "wyoming"

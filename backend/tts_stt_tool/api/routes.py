@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 
 from tts_stt_tool.api.app import AppContext
-from tts_stt_tool.config import save_settings
+from tts_stt_tool.config import active_voices, public_settings, save_settings
 from tts_stt_tool.device.adb import KEYS, AdbError
 from tts_stt_tool.device.goios import GoIosError
 from tts_stt_tool.device.wda import WdaError
@@ -141,9 +141,10 @@ async def create_audio_set(request: Request, body: AudioSetIn) -> dict[str, int]
     if not items:
         raise HTTPException(422, "Không có dòng dữ liệu nào")
     source = body.file_id.split("_", 1)[-1]
+    voices = active_voices(ctx.settings)
     set_id = ctx.store.create_audio_set(
-        body.name or source, source, body.sheets, ctx.settings.voice, items,
-        voice_trung=ctx.settings.voice_trung, voice_nam=ctx.settings.voice_nam,
+        body.name or source, source, body.sheets, voices["voice"], items,
+        voice_trung=voices["voice_trung"], voice_nam=voices["voice_nam"],
     )
     kept: str | None = None
     if path.suffix.lower() != ".csv":
@@ -438,7 +439,7 @@ async def report(
 # -- settings / health --------------------------------------------------------
 @router.get("/settings")
 def get_settings(request: Request) -> dict[str, Any]:
-    return ctx_of(request).settings.to_json()
+    return public_settings(ctx_of(request).settings)
 
 
 # Removed settings a page loaded before the upgrade still echoes back: dropped, not a 422.
@@ -472,20 +473,36 @@ class SettingsIn(BaseModel):
     # Echoed back by the settings form; ignored here — CPU/GPU changes go through PUT /api/tts/device,
     # which checks CUDA first.
     tts_device: str | None = None
+    # Also echoed back and ignored: providers change through PUT /api/providers, the token state is read-only.
+    tts_provider: str | None = None
+    stt_provider: str | None = None
+    vbee_token_set: bool | None = None
+    vbee_token_exp: int | None = None
+    # Vbee: None or "" keeps the saved value (the token is never sent to the page, so the form sends it blank)
+    vbee_app_id: str | None = None
+    vbee_token: str | None = None
+    vbee_voice: str | None = None
+    vbee_voice_trung: str | None = None
+    vbee_voice_nam: str | None = None
+
+
+_READ_ONLY_SETTINGS = {"tts_device", "tts_provider", "stt_provider", "vbee_token_set", "vbee_token_exp"}
 
 
 @router.put("/settings")
 def put_settings(request: Request, body: SettingsIn) -> dict[str, Any]:
     ctx = ctx_of(request)
-    skip = {"tts_device"} | ({"app_wer_threshold"} if body.app_wer_threshold is None else set())
+    skip = _READ_ONLY_SETTINGS | ({"app_wer_threshold"} if body.app_wer_threshold is None else set())
     for k, v in body.model_dump(exclude=skip).items():
+        if k.startswith("vbee_") and not v:
+            continue
         setattr(ctx.settings, k, v)
     save_settings(ctx.settings)
     if isinstance(ctx.stt, WyomingStt):  # apply without restart
         ctx.stt.host = ctx.settings.wyoming_host
         ctx.stt.port = ctx.settings.wyoming_port
         ctx.stt.timeout_s = ctx.settings.stt_timeout_s
-    return ctx.settings.to_json()
+    return public_settings(ctx.settings)
 
 
 async def _available_voices(ctx: AppContext) -> list[VoiceInfo]:

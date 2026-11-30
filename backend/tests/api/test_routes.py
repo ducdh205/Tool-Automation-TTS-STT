@@ -575,3 +575,41 @@ def test_device_stream_reports_error_when_scrcpy_missing(client, monkeypatch):
     with client.websocket_connect("/ws/device/S1/stream") as ws:
         msg = ws.receive_json()
     assert msg["type"] == "error"
+
+
+
+def test_settings_never_return_token_and_blank_keeps_it(client):
+    ctx = client.app.state.ctx
+    ctx.settings.vbee_token = "a.b.c"
+    body = client.get("/api/settings").json()
+    assert "vbee_token" not in body and body["vbee_token_set"] is True
+    r = client.put("/api/settings", json={**body, "vbee_token": ""})
+    assert r.status_code == 200 and "vbee_token" not in r.json()
+    assert ctx.settings.vbee_token == "a.b.c"
+    assert client.put("/api/settings", json={**body, "vbee_token": "x.y.z"}).status_code == 200
+    assert ctx.settings.vbee_token == "x.y.z"
+
+
+def test_old_page_put_without_vbee_fields_keeps_them(client):
+    ctx = client.app.state.ctx
+    ctx.settings.vbee_app_id = "app1"
+    ctx.settings.vbee_voice = "hn_x"
+    legacy = {k: v for k, v in client.get("/api/settings").json().items()
+              if not k.startswith("vbee_") and not k.endswith("_provider")}
+    assert client.put("/api/settings", json=legacy).status_code == 200
+    assert ctx.settings.vbee_app_id == "app1" and ctx.settings.vbee_voice == "hn_x"
+
+
+def test_settings_put_cannot_change_provider(client):
+    s = client.get("/api/settings").json()
+    assert client.put("/api/settings", json={**s, "tts_provider": "vbee"}).status_code == 200
+    assert client.app.state.ctx.settings.tts_provider == "vieneu"
+
+
+def test_new_set_takes_vbee_voices_when_provider_is_vbee(client, tmp_path):
+    ctx = client.app.state.ctx
+    ctx.settings.tts_provider = "vbee"
+    ctx.settings.vbee_voice = "hn_x"
+    set_id = create_set(client, tmp_path)
+    s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
+    assert s["voice"] == "hn_x"

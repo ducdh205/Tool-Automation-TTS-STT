@@ -30,6 +30,16 @@ class Settings:
     tts_device: str = "cpu"  # "cpu" | "cuda" — VieNeu backend, switched from the test bench panel
     # WebDriverAgent on the iPhone, forwarded by `go-ios forward 8100 8100` (see device/wda.py)
     wda_url: str = "http://127.0.0.1:8100"
+    # Providers (see providers.py): changed only through PUT /api/providers
+    tts_provider: str = "vieneu"  # "vieneu" | "vbee"
+    stt_provider: str = "wyoming"  # "wyoming" | "vbee" (Block 1 audio check)
+    # Vbee API (studio.vbee.vn/apps): the token never leaves this file, see public_settings()
+    vbee_app_id: str = ""
+    vbee_token: str = ""
+    # Vbee voice codes per region, kept apart from the VieNeu ones so switching back loses nothing
+    vbee_voice: str | None = None
+    vbee_voice_trung: str | None = None
+    vbee_voice_nam: str | None = None
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -38,6 +48,24 @@ class Settings:
 
 
 _EDITABLE = {f.name for f in fields(Settings)} - {"data_dir"}
+_VOICE_FIELDS = ("voice", "voice_trung", "voice_nam")
+
+
+def active_voices(s: Settings) -> dict[str, str | None]:
+    """The per-region voices of the TTS provider in use, under the VieNeu field names."""
+    prefix = "vbee_" if s.tts_provider == "vbee" else ""
+    return {f: getattr(s, prefix + f) for f in _VOICE_FIELDS}
+
+
+def public_settings(s: Settings) -> dict:
+    """Settings as the web sees them: the Vbee token replaced by whether it is set and when it expires."""
+    from tts_stt_tool.vbee.client import jwt_exp
+
+    d = s.to_json()
+    token = d.pop("vbee_token", "")
+    d["vbee_token_set"] = bool(token)
+    d["vbee_token_exp"] = jwt_exp(token) if token else None
+    return d
 
 
 def load_settings(data_dir: Path) -> Settings:
