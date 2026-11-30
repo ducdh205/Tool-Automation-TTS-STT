@@ -23,7 +23,8 @@ class FakeApp:
                  launch_fixes: bool = True, silence_dumps: int | None = None,
                  keep_history: bool = False, mic_delay_checks: int = 0,
                  stop_during_dump: bool = False, leave_after_stop: bool = False,
-                 form_after_speech: bool = False, not_heard_notice: bool = False):
+                 form_after_speech: bool = False, not_heard_notice: bool = False,
+                 drafts_full: bool = False):
         self.transcript = transcript
         self.state = state
         self.auto_stop = auto_stop
@@ -39,6 +40,9 @@ class FakeApp:
         # App 2026-11: what was heard opens a task form ("Bạn nói: “…”") instead of a chat bubble.
         self.form_after_speech = form_after_speech
         self.not_heard_notice = not_heard_notice  # idle sheet shows "Chưa nghe rõ. Thử lại hoặc gõ."
+        # App 2026-11: at 50 drafts, what was heard still lands in the chat but a modal dialog
+        # "Đã đủ 50 bản nháp" covers the sheet (screenshot: data/app_runs/1/2.png).
+        self.drafts_full = drafts_full
         self.heard: str | None = None
         self.drafts = 0  # "Giữ nháp" taps: junk drafts the tool must never leave behind
         self.bubbles: list[str] = []
@@ -78,6 +82,11 @@ class FakeApp:
                     _n("Tiếp tục chỉnh sửa", (305, 771, 592, 867)),
                     _n("Bỏ thay đổi", (395, 867, 592, 963)),
                     _n("Giữ nháp", (396, 963, 592, 1059))]
+        if self.state == "drafts_full":  # modal: the sheet under it is not in the dump
+            return [_n("Đã đủ 50 bản nháp", (128, 580, 592, 640), "android.view.View"),
+                    _n("Đã đủ 50 bản nháp. Xóa bớt để giữ thêm.", (128, 672, 592, 788), "android.view.View"),
+                    _n("Tiếp tục chỉnh sửa", (305, 845, 592, 925)),
+                    _n("Xem bản nháp", (325, 940, 592, 1020))]
         if self.state == "home":
             return [_n("Nói để tạo việc", MIC)] if self.mic_visible else [_n("Việc", (160, 1436, 300, 1507))]
         return self._sheet_nodes()
@@ -90,6 +99,8 @@ class FakeApp:
             out.append(_n("Câu này chưa phải một việc cần làm.", (32, y + 50, 624, y + 90), "android.view.View"))
         if self.state == "idle" and self.not_heard_notice and not self.bubbles:
             out.append(_n("Chưa nghe rõ. Thử lại hoặc gõ.", (32, 1150, 400, 1190), "android.view.View"))
+        if self.drafts_full and self.bubbles:  # red notice left in the sheet after the dialog
+            out.append(_n("Đã đủ 50 bản nháp. Xóa bớt để giữ thêm.", (32, 1045, 620, 1085), "android.view.View"))
         out.append(UiNode("", "", "android.widget.EditText", (32, 1212, 688, 1388), True))
         out.append(_n("Còn lại 1.000 ký tự", (567, 1356, 656, 1388), "android.view.View"))
         out.append(_n("Dừng nghe" if self.state == "listening" else "Bấm để nói", SHEET_MIC))
@@ -111,6 +122,10 @@ class FakeApp:
         elif label in ("Bỏ thay đổi", "Giữ nháp"):
             self.drafts += label == "Giữ nháp"
             self.state = "home"
+        elif label == "Tiếp tục chỉnh sửa" and self.state == "drafts_full":
+            self.state = "idle"
+        elif label == "Xem bản nháp":
+            self.state = "background"  # the drafts list: the tool must never go there
         elif label == "Tiếp tục chỉnh sửa":
             self.state = "form" if self.state == "dialog" else "heard_form"
         elif label == "Đóng" and self.state in ("form", "heard_form"):
@@ -133,6 +148,9 @@ class FakeApp:
             return
         if self.state == "heard_dialog":
             self.state = "heard_form"
+            return
+        if self.state == "drafts_full":
+            self.state = "idle"
             return
         if self.state in ("listening", "idle"):
             self.state = "home"
@@ -175,6 +193,8 @@ class FakeApp:
                 self.state, self.heard = "heard_form", self.transcript
             else:
                 self.bubbles.append(self.transcript)
+                if self.drafts_full and not self.leave_after_stop:
+                    self.state = "drafts_full"
         self._heard = False
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import unicodedata
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -127,7 +128,9 @@ async def ensure_home(dev: DeviceDriver, p: AppProfile, log: list[str], sleep: S
         if find(nodes, p.open_label):
             return nodes
         discard = find(nodes, p.discard_label) if p.discard_label else None
-        if discard:
+        if await _close_drafts_full(dev, nodes, p, log):
+            pass
+        elif discard:
             await _tap(dev, discard, log)
         else:
             log.append("Back")
@@ -184,6 +187,28 @@ def _shows_not_heard(nodes: list[UiNode], p: AppProfile) -> bool:
     """The "Chưa nghe rõ. Thử lại hoặc gõ." notice (matched as a substring: the tail varies)."""
     label = p.not_heard_label.strip()
     return bool(label) and any(label in n.label for n in nodes)
+
+
+def _drafts_full_button(nodes: list[UiNode], p: AppProfile) -> UiNode | None:
+    """The "Tiếp tục chỉnh sửa" button of the "Đã đủ 50 bản nháp" dialog, if that dialog is up.
+
+    Both are needed: the red notice "Đã đủ…" stays in the sheet after the dialog is closed, and
+    "Tiếp tục chỉnh sửa" also sits on the "Bỏ thay đổi?" dialog.
+    """
+    label = unicodedata.normalize("NFC", p.drafts_full_label.strip())
+    if not label or not p.keep_editing_label or not any(label in n.label for n in nodes):
+        return None
+    return find(nodes, p.keep_editing_label)
+
+
+async def _close_drafts_full(dev: DeviceDriver, nodes: list[UiNode], p: AppProfile, log: list[str]) -> bool:
+    """Close the draft-limit dialog (what was heard is still in the chat under it); True if it was up."""
+    keep = _drafts_full_button(nodes, p)
+    if keep is None:
+        return False
+    log.append(f"App báo '{p.drafts_full_label}… bản nháp' (nên xóa bớt nháp trong app)")
+    await _tap(dev, keep, log)
+    return True
 
 
 def _sheet_open(nodes: list[UiNode], p: AppProfile) -> bool:
@@ -358,6 +383,8 @@ async def read_result(dev: DeviceDriver, p: AppProfile, base: list[UiNode], log:
     not_heard = False
     nodes = base
     async for nodes in _poll(dev, p.result_timeout_s, sleep):
+        if await _close_drafts_full(dev, nodes, p, log):
+            continue  # the next dump shows the sheet again, with what was heard
         if not _sheet_open(nodes, p):
             raise OperationError(f"Bảng '{p.sheet_label or p.close_label}' không còn trên màn hình khi đọc kết quả")
         heard = heard_text(nodes, p.heard_prefix)
@@ -381,6 +408,8 @@ async def read_result(dev: DeviceDriver, p: AppProfile, base: list[UiNode], log:
         # iOS (Vita UAT): the bubble shows first and the task form replaces it ~1 s later.
         # Closing the chat before that leaves the form open on the home screen, so wait for it.
         async for later in _poll(dev, FORM_WAIT_S, sleep):
+            if await _close_drafts_full(dev, later, p, log):
+                continue
             heard = heard_text(later, p.heard_prefix)
             if heard is not None and heard != before_heard:
                 text, on_form, nodes = heard, True, later

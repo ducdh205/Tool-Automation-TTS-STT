@@ -840,6 +840,8 @@ class ProfileIn(BaseModel):
     discard_label: str = ""
     heard_prefix: str = ""
     not_heard_label: str = "Chưa nghe rõ"
+    drafts_full_label: str = "Đã đủ"
+    keep_editing_label: str = "Tiếp tục chỉnh sửa"
     pre_delay_s: float = Field(ge=0, le=10)
     post_delay_s: float = Field(ge=0, le=10)
     listen_timeout_s: float = Field(gt=0, le=60)

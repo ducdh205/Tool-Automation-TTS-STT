@@ -97,7 +97,10 @@ export interface AppProfile {
   /** Start of the task-form line holding what the app heard, e.g. "Bạn nói: ". */
   heard_prefix?: string;
   /** Notice shown when the app caught nothing ("Chưa nghe rõ"); the sentence is spoken once more. */
-  not_heard_label?: string; pre_delay_s: number; post_delay_s: number;
+  not_heard_label?: string;
+  /** Draft-limit dialog ("Đã đủ 50 bản nháp"), closed with `keep_editing_label`. */
+  drafts_full_label?: string; keep_editing_label?: string;
+  pre_delay_s: number; post_delay_s: number;
   listen_timeout_s: number; result_timeout_s: number;
   /** Pause between two sentences of a Block 2 run (seconds). */
   between_delay_s?: number;

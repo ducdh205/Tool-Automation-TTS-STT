@@ -27,6 +27,11 @@ class AppProfile:
     # Shown in the sheet when the app caught nothing ("Chưa nghe rõ. Thử lại hoặc gõ.");
     # the sentence is then spoken once more. Empty = do not watch for it.
     not_heard_label: str = "Chưa nghe rõ"
+    # Modal "Đã đủ 50 bản nháp" (the app's draft limit) that covers the sheet after speaking; it is
+    # matched as a substring and closed with ``keep_editing_label`` (never "Xem bản nháp").
+    # Empty = do not watch for it.
+    drafts_full_label: str = "Đã đủ"
+    keep_editing_label: str = "Tiếp tục chỉnh sửa"
     pre_delay_s: float = 0.3  # after the mic is live
     post_delay_s: float = 0.5  # after the audio ends, before tapping stop (lets the app catch the tail)
     listen_timeout_s: float = 6.0

@@ -442,3 +442,27 @@ async def test_log_has_phase_timings():
     cap = await one(FakeApp())
     for phase in ("chuẩn bị", "phát", "đọc kết quả", "đóng"):
         assert any(line.startswith("⏱") and phase in line for line in cap.log), phase
+
+
+async def test_drafts_full_dialog_is_dismissed_and_the_answer_still_read():
+    """App at 50 drafts: a modal "Đã đủ 50 bản nháp" hides the sheet right after "Dừng nghe".
+
+    The heard sentence is still in the chat under it: close the dialog with "Tiếp tục chỉnh sửa"
+    (never "Xem bản nháp") and read on, instead of failing with "Bảng 'Tạo việc' không còn".
+    """
+    app = FakeApp(drafts_full=True)
+    cap = await one(app)
+    assert cap.text == "chỉnh nhiệt độ ghế lái lên 24 độ"
+    assert app.taps == ["Nói để tạo việc", "Dừng nghe", "Tiếp tục chỉnh sửa", "BACK"]
+    assert "Xem bản nháp" not in app.taps
+    assert any("Đã đủ" in line and "bản nháp" in line for line in cap.log)
+    assert app.state == "home"
+
+
+async def test_drafts_full_dialog_left_open_is_closed_before_the_next_sentence():
+    app = FakeApp(state="drafts_full")
+    app.bubbles = ["câu trước"]
+    cap = await one(app)
+    assert cap.text == "chỉnh nhiệt độ ghế lái lên 24 độ"
+    assert app.taps[0] == "Tiếp tục chỉnh sửa"
+    assert "Xem bản nháp" not in app.taps
