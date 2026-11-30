@@ -65,6 +65,19 @@ describe("VoicePicker with Vbee", () => {
     await waitFor(() => expect(FakeAudio.urls).toEqual(["/api/voices/preview?voice_id=hue_b"]));
   });
 
+  it("always offers Mặc định so a picked Vbee voice can go back to the default", async () => {
+    const onChange = vi.fn();
+    picker({ onChange });
+    const bac = screen.getByLabelText("Miền Bắc") as HTMLSelectElement;
+    fireEvent.focus(bac);
+    await screen.findAllByRole("group", { name: "Miền Bắc" });
+    const blank = Array.from(bac.options).filter((o) => o.value === "");
+    expect(blank.map((o) => o.textContent)).toEqual(["Mặc định (tool tự chọn)"]);
+    fireEvent.change(bac, { target: { value: "" } });
+    expect(onChange).toHaveBeenCalledWith("voice", "");
+    expect(screen.getByText(/Mặc định: tool tự chọn một giọng Vbee của miền đó/)).toBeTruthy();
+  });
+
   it("greys the central row when Vbee has no central voice", () => {
     picker({ hasCentral: false });
     const trung = screen.getByLabelText("Miền Trung") as HTMLSelectElement;

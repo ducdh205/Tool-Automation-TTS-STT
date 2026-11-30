@@ -472,3 +472,49 @@ async def test_central_rows_use_the_north_voice_without_central_voices(env):
 
     await generate(store, set_id, SyncTts(), cache, settings)
     assert used == {"ba": "hn_a", "bốn": "sg_c"}
+
+
+# -- Vbee "Mặc định": the engine picks a voice for an empty region --------------------
+class DefaultingTts(FakeTts):
+    def __init__(self, defaults):
+        super().__init__()
+        self.defaults = defaults
+        self.spoken: dict[str, str] = {}
+
+    def default_voices(self):
+        return dict(self.defaults)
+
+    def synthesize(self, text, voice, attempt):
+        self.spoken[text] = voice
+        return super().synthesize(text, voice, attempt)
+
+
+def _regional_set(store):
+    items = [InputItem(sheet="S", tc_id=f"TC-{i}", turn="1", feature="", priority="", region=r, speaker="",
+                       text_raw=t, expected="", source_row=i)
+             for i, (r, t) in enumerate([("Bắc", "một"), ("Trung", "hai"), ("Nam", "ba")])]
+    return store.create_audio_set("s", "f.xlsx", ["S"], "x", items)
+
+
+async def test_empty_vbee_voices_use_the_engine_defaults(env):
+    store, settings, cache = env
+    set_id = _regional_set(store)
+    settings.tts_provider = "vbee"
+    settings.vbee_voice_nam = "sg_mine"  # a chosen voice wins over the default
+    tts = DefaultingTts({"voice": "hn_d", "voice_trung": "hue_d", "voice_nam": "sg_d"})
+    events = await generate(store, set_id, tts, cache, settings)
+    assert events[-1].kind == "done"
+    assert tts.spoken == {"một": "hn_d", "hai": "hue_d", "ba": "sg_mine"}
+    s = store.get_audio_set(set_id)
+    assert (s["voice"], s["voice_trung"], s["voice_nam"]) == ("hn_d", "hue_d", "sg_mine")
+
+
+async def test_no_default_vbee_voice_stops_with_a_message(env):
+    store, settings, cache = env
+    set_id = _regional_set(store)
+    settings.tts_provider = "vbee"
+    events = await generate(store, set_id, DefaultingTts({"voice": None, "voice_trung": None, "voice_nam": None}),
+                            cache, settings)
+    assert events[-1].kind == "error"
+    assert events[-1].message == "Không lấy được giọng mặc định của Vbee — hãy chọn giọng miền Bắc"
+    assert store.summary(set_id) == {ItemStatus.PENDING.value: 3}

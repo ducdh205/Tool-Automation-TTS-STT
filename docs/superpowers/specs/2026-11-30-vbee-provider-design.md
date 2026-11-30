@@ -87,6 +87,7 @@ Thêm vào `Settings` ([config.py](../../../backend/tts_stt_tool/config.py)):
 - Giọng Vbee để **riêng** cho từng miền: `vbee_voice`, `vbee_voice_trung`, `vbee_voice_nam` (giá trị là mã giọng).
   Đổi qua lại giữa VieNeu và Vbee không làm mất lựa chọn của bên kia. *(builder quyết cách lưu cụ thể, miễn giữ
   được tính chất này)*
+- Giọng Vbee để trống nghĩa là **"Mặc định (tool tự chọn)"**: lúc sinh, tool lấy một giọng trong danh sách Vbee cho mỗi miền còn trống (ưu tiên giọng phổ biến, nếu không thì lấy giọng đầu tiên của miền). Không lấy được giọng Bắc thì dừng với "Không lấy được giọng mặc định của Vbee — hãy chọn giọng miền Bắc". Giọng thực tế được ghi vào bộ audio để báo cáo hiện đúng tên.
 - Token lưu trong `data/settings.json` trên máy. Đây là tool cục bộ một người dùng, nên không dùng Credential
   Manager *(quyết định của Claude)*.
 - `GET /api/settings` **không bao giờ** trả token, chỉ trả `vbee_token_set: bool` và `vbee_token_exp` (đọc từ

@@ -234,15 +234,16 @@ def test_vbee_set_locks_to_vbee_and_unlocks_after_reset(client, tmp_path):
 
 
 
-def test_generate_needs_a_north_vbee_voice(client, tmp_path):
-    """Review I4: connected but no voice picked yet."""
+def test_generate_without_vbee_voices_uses_the_defaults(client, tmp_path):
+    """"Mặc định": no Vbee voice picked, the job picks one per region from Vbee's list."""
     set_id = create_set(client, tmp_path)
     connect(client)
     client.put("/api/providers", json={"tts": "vbee", "stt": "wyoming"})
     ctx(client).settings.vbee_voice = None
-    for action in ("generate", "regenerate"):
-        r = client.post(f"/api/audio-sets/{set_id}/{action}")
-        assert r.status_code == 409 and r.json()["detail"] == "Chọn giọng Vbee miền Bắc trước"
+    assert client.post(f"/api/audio-sets/{set_id}/generate").status_code == 200
+    wait_job_end(client)
+    s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
+    assert (s["voice"], s["voice_trung"]) == ("hn_female_ngochuyen_full_48k-fhg", "hue_female_huonggiang_full_48k-fhg")
 
 
 def test_vbee_region_voice_can_be_cleared(client):

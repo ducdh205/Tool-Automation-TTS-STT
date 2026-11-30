@@ -123,7 +123,11 @@ export function VoicePicker({ values, saved, disabled, speed = 1, provider = "vi
                   stopPreview();
                   onChange(field, event.target.value);
                 }} aria-describedby="run-voice-note">
-                {!listed && <option value={savedVoice}>{savedVoice || "Mặc định"}</option>}
+                {provider === "vbee" ? <>
+                  {/* Vbee: "" lets the job pick a voice of the region, and stays pickable after choosing one */}
+                  <option value="">Mặc định (tool tự chọn)</option>
+                  {!listed && savedVoice && <option value={savedVoice}>{savedVoice}</option>}
+                </> : !listed && <option value={savedVoice}>{savedVoice || "Mặc định"}</option>}
                 {own.length > 0 && (
                   <optgroup label={`Miền ${region}`}>
                     {own.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
@@ -146,7 +150,8 @@ export function VoicePicker({ values, saved, disabled, speed = 1, provider = "vi
       <small id="run-voice-note" className="muted" aria-live="polite">
         {voiceStatus === "loading" ? "Đang tải danh sách giọng…" :
           voiceStatus === "error" ? "Chưa tải được danh sách giọng. Bấm lại để thử." :
-            "Mỗi câu dùng giọng theo cột vùng miền; dòng trống/không rõ vùng dùng giọng Bắc. Áp dụng cho bộ audio tạo mới."}
+            (provider === "vbee" ? "Mặc định: tool tự chọn một giọng Vbee của miền đó. " : "")
+            + "Mỗi câu dùng giọng theo cột vùng miền; dòng trống/không rõ vùng dùng giọng Bắc. Áp dụng cho bộ audio tạo mới."}
       </small>
       {previewStatus === "loading" && <small role="status" className="muted">Đang tải audio nghe thử…</small>}
       {previewStatus === "error" && <small role="alert" className="warn">Chưa phát được mẫu giọng. Bấm Nghe thử để thử lại.</small>}

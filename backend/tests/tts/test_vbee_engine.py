@@ -103,3 +103,16 @@ def test_label_for_loads_the_voice_list_once_when_needed():
     eng = engine(fake)
     assert eng.label_for("hn_a") == "HN - A" and eng.label_for("zz") is None
     assert calls == [1]
+
+
+def test_default_voices_pick_one_per_region_preferring_known_voices():
+    eng = engine(FakeClient([v("hn_x"), v("hn_female_ngochuyen_full_48k-fhg"), v("hue_y"), v("hue_z"),
+                             v("sg_w"), v("en_q")]))
+    assert eng.default_voices() == {"voice": "hn_female_ngochuyen_full_48k-fhg", "voice_trung": "hue_y",
+                                    "voice_nam": "sg_w"}
+
+
+def test_default_voices_in_sync_mode_have_no_central_voice():
+    eng = engine(FakeClient([v("hn_x"), v("hue_y"), *[v(c) for c in SYNC_VOICES]]))
+    eng.mode = "sync"
+    assert eng.default_voices() == {"voice": SYNC_VOICES[0], "voice_trung": None, "voice_nam": SYNC_VOICES[2]}

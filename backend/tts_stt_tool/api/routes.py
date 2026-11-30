@@ -360,12 +360,6 @@ def _require_provider_ready(ctx: AppContext, provider: str) -> None:
         raise HTTPException(409, providers.NOT_CONNECTED)
 
 
-def _require_tts_voice(ctx: AppContext) -> None:
-    """Vbee has no default voice: every row would be refused without one."""
-    if ctx.settings.tts_provider == "vbee" and not ctx.settings.vbee_voice:
-        raise HTTPException(409, "Chọn giọng Vbee miền Bắc trước")
-
-
 def _start(ctx: AppContext, name: str, job, set_id: int, exclusive: bool = False) -> dict[str, str]:
     """Start a Block 1 job beside a Block 2 job; ``exclusive`` (Sinh lại) waits for Block 2 on this set."""
     try:
@@ -382,7 +376,6 @@ async def start_generate(request: Request, set_id: int, body: ItemIdsIn | None =
     _require_lane_free(ctx, "block1", set_id)
     _require_provider_ready(ctx, ctx.settings.tts_provider)
     _require_same_provider(ctx, set_id)
-    _require_tts_voice(ctx)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_generate(set_id, ids):
         raise HTTPException(422, "Không có câu nào cần sinh audio")
@@ -400,7 +393,6 @@ async def start_regenerate(request: Request, set_id: int, body: ItemIdsIn | None
     _require_lane_free(ctx, "block1", set_id, exclusive=True)  # swaps WAVs a Block 2 run may be playing
     _require_provider_ready(ctx, ctx.settings.tts_provider)
     _require_same_provider(ctx, set_id)
-    _require_tts_voice(ctx)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_regenerate(set_id, ids):
         raise HTTPException(422, "Không có câu nào để sinh lại")

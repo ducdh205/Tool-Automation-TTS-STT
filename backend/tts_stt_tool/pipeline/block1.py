@@ -30,6 +30,7 @@ MISSING_AUDIO = "Không tìm thấy file audio — bấm Sinh lại"
 VBEE_BAD_CREDENTIALS = "Token/App-Id Vbee không hợp lệ hoặc đã hết hạn"
 # Errors about one sentence (too long for sync, synthesis failed, link unusable): never a reason to stop the job.
 VBEE_ROW_ERRORS = {"TEXT_TOO_LONG", "TTS_FAILED", "DOWNLOAD"}
+VBEE_NO_DEFAULT = "Không lấy được giọng mặc định của Vbee — hãy chọn giọng miền Bắc"
 
 
 def _voice_names(tts: TtsEngine, voices: dict[str, str | None]) -> dict[str, str] | None:
@@ -62,6 +63,17 @@ async def run_generate(
     # Always speak with the voices currently saved in Settings (not the ones captured at import),
     # and record them on the set so its header matches the audio being produced.
     voices = active_voices(settings)
+    defaults = getattr(tts, "default_voices", None)
+    if defaults is not None and not all(voices.values()):  # Vbee "Mặc định": the engine picks per region
+        try:
+            picked = await asyncio.to_thread(defaults)  # lists Vbee voices over the network
+        except Exception as e:
+            _LOG.warning("vbee default voices: %s", e)
+            picked = {}
+        voices = {k: v or picked.get(k) for k, v in voices.items()}
+        if not voices.get("voice"):
+            emit(ProgressEvent("", "error", 0, 0, message=VBEE_NO_DEFAULT))
+            return
     if store.get_audio_set(audio_set_id) is not None:
         names = await asyncio.to_thread(_voice_names, tts, voices)  # may list Vbee voices over the network
         store.set_voices(audio_set_id, **voices, voice_names=names)

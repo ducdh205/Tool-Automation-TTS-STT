@@ -67,6 +67,16 @@ class VbeeTts:
                                  credit_factor=v.credit_factor))
         return out
 
+    def default_voices(self) -> dict[str, str | None]:
+        """A voice per region for "Mặc định": a well-known voice if listed, else the region's first one."""
+        listed = self.voices()
+        out: dict[str, str | None] = {}
+        for field, region in (("voice", "Bắc"), ("voice_trung", "Trung"), ("voice_nam", "Nam")):
+            codes = [x.id for x in listed if x.region == region]
+            known = [c for c in SYNC_VOICES if c in codes]
+            out[field] = (known or codes or [None])[0]
+        return out
+
     def label_for(self, voice_id: str) -> str | None:
         """Display name of a voice code (for reports); lists the voices once if not done yet."""
         if not self._labels:
