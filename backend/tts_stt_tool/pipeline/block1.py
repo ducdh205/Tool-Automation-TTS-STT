@@ -62,6 +62,8 @@ async def run_generate(
     voices = active_voices(settings)
     if store.get_audio_set(audio_set_id) is not None:
         store.set_voices(audio_set_id, **voices, voice_names=_voice_names(tts, voices))
+        if store.provider_of(audio_set_id) is None:  # the API refuses a set holding another provider's audio
+            store.set_tts_provider(audio_set_id, settings.tts_provider)
     query = store.items_for_regenerate if regenerate else store.items_for_generate
     todo = query(audio_set_id, item_ids)
     total = len(todo)

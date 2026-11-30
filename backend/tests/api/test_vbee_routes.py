@@ -191,3 +191,39 @@ def test_token_never_sent_to_audio_host(client, vbee, tmp_path):
     wait_job_end(client)
     cdn = [r for r in vbee.requests if r.url.host.startswith("cdn.")]
     assert cdn and all("authorization" not in r.headers for r in cdn)
+
+
+
+def test_lock_set_on_first_generate_and_409_on_other_provider(client, tmp_path):
+    set_id = create_set(client, tmp_path)
+    items = client.get(f"/api/audio-sets/{set_id}/items").json()
+    some = [i["id"] for i in items if i["status"] == "Chờ"][:2]
+    assert client.post(f"/api/audio-sets/{set_id}/generate", json={"item_ids": some}).status_code == 200
+    wait_job_end(client)
+    connect(client)
+    client.put("/api/providers", json={"tts": "vbee", "stt": "wyoming"})
+    msg = "Bộ này sinh bằng VieNeu — chuyển TTS về VieNeu để sinh tiếp, hoặc tạo bộ mới"
+    for action in ("generate", "regenerate"):
+        r = client.post(f"/api/audio-sets/{set_id}/{action}")
+        assert r.status_code == 409 and r.json()["detail"] == msg
+    s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
+    assert s["tts_provider"] == "vieneu"
+
+
+def test_vbee_set_locks_to_vbee_and_unlocks_after_reset(client, tmp_path):
+    set_id = create_set(client, tmp_path)
+    connect(client)
+    client.put("/api/providers", json={"tts": "vbee", "stt": "wyoming"})
+    client.post(f"/api/audio-sets/{set_id}/generate")
+    wait_job_end(client)
+    s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
+    assert s["tts_provider"] == "vbee"
+    assert s["voice_names"] is None or isinstance(s["voice_names"], dict)
+    client.put("/api/providers", json={"tts": "vieneu", "stt": "wyoming"})
+    r = client.post(f"/api/audio-sets/{set_id}/regenerate")
+    assert r.status_code == 409 and "Bộ này sinh bằng Vbee" in r.json()["detail"]
+    assert client.delete("/api/progress").status_code == 200
+    assert client.post(f"/api/audio-sets/{set_id}/generate").status_code == 200
+    wait_job_end(client)
+    s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
+    assert s["tts_provider"] == "vieneu"

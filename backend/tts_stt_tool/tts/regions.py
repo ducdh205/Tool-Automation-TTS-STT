@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from typing import Any
@@ -45,6 +46,25 @@ def voice_for(region: str | None, source: Any) -> str:
     return get(f"voice_{key}") or default
 
 
+def _names(source: Any) -> dict[str, str]:
+    raw = source.get("voice_names") if isinstance(source, dict) else getattr(source, "voice_names", None)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    return raw if isinstance(raw, dict) else {}
+
+
 def voices_label(source: Any) -> str:
-    """\"Bắc: A · Trung: B · Nam: C\" for reports (a region without its own voice shows the Bắc voice)."""
-    return " · ".join(f"{name}: {voice_for(name, source) or 'mặc định'}" for name in ("Bắc", "Trung", "Nam"))
+    """\"Bắc: A · Trung: B · Nam: C\" for reports (a region without its own voice shows the Bắc voice).
+
+    Voice codes (Vbee) are shown by the display names recorded in ``voice_names``.
+    """
+    names = _names(source)
+
+    def label(region: str) -> str:
+        voice = voice_for(region, source)
+        return names.get(voice, voice) if voice else "mặc định"
+
+    return " · ".join(f"{name}: {label(name)}" for name in ("Bắc", "Trung", "Nam"))

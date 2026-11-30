@@ -306,3 +306,26 @@ def test_old_db_gets_source_columns(tmp_path):
     assert s["source_path"] is None and s["header_row"] is None
     store.set_source(1, "a.xlsx", 2)
     assert store.get_audio_set(1)["header_row"] == 2
+
+
+# -- TTS provider lock --------------------------------------------------------------
+def _set_with_two_rows(store):
+    from tts_stt_tool.models import InputItem
+
+    items = [InputItem(sheet="S", tc_id=f"TC-{i}", turn="1", feature="", priority="", region="", speaker="",
+                       text_raw=t, expected="", source_row=i) for i, t in enumerate(["một", "hai"])]
+    return store.create_audio_set("p", "f.xlsx", ["S"], "A", items)
+
+
+def test_provider_of_follows_the_audio_in_the_set(tmp_path):
+    store = Store(tmp_path / "t.db")
+    sid = _set_with_two_rows(store)
+    assert store.provider_of(sid) is None
+    first = store.get_items(sid)[0]
+    store.record_generated(first["id"], str(tmp_path / "a.wav"), 1, text_tts=first["text_tts"])
+    assert store.provider_of(sid) == "vieneu"  # sets from before providers existed
+    store.set_tts_provider(sid, "vbee")
+    assert store.provider_of(sid) == "vbee"
+    assert store.get_audio_set(sid)["tts_provider"] == "vbee"
+    store.reset_progress()
+    assert store.provider_of(sid) is None and store.get_audio_set(sid)["tts_provider"] is None

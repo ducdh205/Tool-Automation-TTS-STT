@@ -233,3 +233,47 @@ def test_good_json_columns_round_trip_through_validation(store, audio_dir, tmp_p
     res = import_audio_set_zip(store, z, audio_dir)
     row = store.export_audio_set(res["id"])["items"][1]
     assert row["form_json"] == json.dumps(["a", "b"]) and row["status"] == "Lỗi" and row["wer"] == 0.25
+
+
+
+def test_zip_roundtrip_keeps_provider_and_names(store, set_id, audio_dir, tmp_path):
+    store.set_voices(set_id, "hn_a", None, None, voice_names={"hn_a": "HN - A"})
+    store.set_tts_provider(set_id, "vbee")
+    out = tmp_path / "out.zip"
+    build_audio_set_zip(store, set_id, out)
+    res = import_audio_set_zip(store, out, audio_dir)
+    s = store.get_audio_set(res["id"])
+    assert s["tts_provider"] == "vbee" and s["voice_names"] == {"hn_a": "HN - A"}
+
+
+def test_import_old_manifest_without_provider(store, set_id, audio_dir, tmp_path):
+    out = tmp_path / "out.zip"
+    build_audio_set_zip(store, set_id, out)
+    with zipfile.ZipFile(out) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        files = {n: z.read(n) for n in z.namelist() if n != "manifest.json"}
+    manifest["audio_set"].pop("tts_provider", None)
+    manifest["audio_set"].pop("voice_names", None)
+    old = tmp_path / "old.zip"
+    with zipfile.ZipFile(old, "w") as z:
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        for n, data in files.items():
+            z.writestr(n, data)
+    res = import_audio_set_zip(store, old, audio_dir)
+    assert store.provider_of(res["id"]) == "vieneu"  # it has audio from before providers
+
+
+def test_import_rejects_bad_voice_names(store, set_id, audio_dir, tmp_path):
+    out = tmp_path / "out.zip"
+    build_audio_set_zip(store, set_id, out)
+    with zipfile.ZipFile(out) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        files = {n: z.read(n) for n in z.namelist() if n != "manifest.json"}
+    manifest["audio_set"]["voice_names"] = ["not", "a", "dict"]
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("manifest.json", json.dumps(manifest))
+        for n, data in files.items():
+            z.writestr(n, data)
+    with pytest.raises(PackError):
+        import_audio_set_zip(store, bad, audio_dir)

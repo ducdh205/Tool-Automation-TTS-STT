@@ -347,6 +347,14 @@ def _require_lane_free(ctx: AppContext, lane: JobLane, set_id: int, exclusive: b
         raise HTTPException(409, str(e)) from e
 
 
+def _require_same_provider(ctx: AppContext, set_id: int) -> None:
+    """One set never mixes TTS providers: its audio decides which one may speak the rest."""
+    held = ctx.store.provider_of(set_id)
+    if held is not None and held != ctx.settings.tts_provider:
+        name = providers.NAMES[held]
+        raise HTTPException(409, f"Bộ này sinh bằng {name} — chuyển TTS về {name} để sinh tiếp, hoặc tạo bộ mới")
+
+
 def _require_provider_ready(ctx: AppContext, provider: str) -> None:
     if provider == "vbee" and not providers.vbee_ready(ctx):
         raise HTTPException(409, providers.NOT_CONNECTED)
@@ -367,6 +375,7 @@ async def start_generate(request: Request, set_id: int, body: ItemIdsIn | None =
     _require_set(ctx, set_id)
     _require_lane_free(ctx, "block1", set_id)
     _require_provider_ready(ctx, ctx.settings.tts_provider)
+    _require_same_provider(ctx, set_id)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_generate(set_id, ids):
         raise HTTPException(422, "Không có câu nào cần sinh audio")
@@ -383,6 +392,7 @@ async def start_regenerate(request: Request, set_id: int, body: ItemIdsIn | None
     _require_set(ctx, set_id)
     _require_lane_free(ctx, "block1", set_id, exclusive=True)  # swaps WAVs a Block 2 run may be playing
     _require_provider_ready(ctx, ctx.settings.tts_provider)
+    _require_same_provider(ctx, set_id)
     ids = body.item_ids if body else None
     if not ctx.store.items_for_regenerate(set_id, ids):
         raise HTTPException(422, "Không có câu nào để sinh lại")

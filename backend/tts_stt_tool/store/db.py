@@ -156,7 +156,7 @@ class Store:
             # databases created before these columns
             for table, added in (("app_results", ("text_tts_snap", "audio_snap", "screenshot_path")),
                                  ("items", ("form_json",)),
-                                 ("audio_sets", ("voice_trung", "voice_nam", "voice_names"))):
+                                 ("audio_sets", ("voice_trung", "voice_nam", "voice_names", "tts_provider"))):
                 cols = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
                 for col in added:
                     if col not in cols:
@@ -229,13 +229,26 @@ class Store:
             c.execute("UPDATE audio_sets SET voice=?, voice_trung=?, voice_nam=?, voice_names=? WHERE id=?",
                       (voice, voice_trung, voice_nam, names, audio_set_id))
 
+    def set_tts_provider(self, audio_set_id: int, provider: str) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE audio_sets SET tts_provider=? WHERE id=?", (provider, audio_set_id))
+
+    def provider_of(self, audio_set_id: int) -> str | None:
+        """TTS provider of the audio the set holds; None once it has no audio (any provider may then speak it)."""
+        s = self.get_audio_set(audio_set_id)
+        return s["tts_provider"] if s else None
+
     def list_audio_sets(self) -> list[dict[str, Any]]:
         with self._conn() as c:
-            rows = c.execute("SELECT * FROM audio_sets ORDER BY id DESC").fetchall()
+            rows = c.execute(
+                "SELECT s.*, EXISTS(SELECT 1 FROM items i WHERE i.audio_set_id=s.id AND i.audio_path IS NOT NULL)"
+                " AS has_audio FROM audio_sets s ORDER BY s.id DESC").fetchall()
         out = []
         for r in rows:
             d = dict(r)
             d["sheets"] = json.loads(d.pop("sheets_json"))
+            # The lock follows the audio: sets from before providers existed were spoken by VieNeu.
+            d["tts_provider"] = (d.get("tts_provider") or "vieneu") if d.pop("has_audio") else None
             d["voice_names"] = json.loads(d["voice_names"]) if d.get("voice_names") else None
             out.append(d)
         return out
@@ -280,7 +293,8 @@ class Store:
         with self._conn() as c:
             rows = c.execute("SELECT * FROM items WHERE audio_set_id=? ORDER BY id", (audio_set_id,)).fetchall()
         items = [{k: v for k, v in dict(r).items() if k not in ("id", "audio_set_id")} for r in rows]
-        keys = ("name", "source_file", "sheets", "voice", "voice_trung", "voice_nam", "created_at")
+        keys = ("name", "source_file", "sheets", "voice", "voice_trung", "voice_nam", "created_at",
+                "tts_provider", "voice_names")
         return {"audio_set": {k: meta[k] for k in keys}, "items": items}
 
     def import_audio_set(self, audio_set: dict[str, Any], items: list[dict[str, Any]]) -> int:
@@ -297,10 +311,12 @@ class Store:
                 n += 1
                 name = f"{base} ({n})"
             cur = c.execute(
-                "INSERT INTO audio_sets(name, source_file, sheets_json, voice, voice_trung, voice_nam, created_at)"
-                " VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO audio_sets(name, source_file, sheets_json, voice, voice_trung, voice_nam, created_at,"
+                " tts_provider, voice_names) VALUES (?,?,?,?,?,?,?,?,?)",
                 (name, audio_set.get("source_file") or "", json.dumps(audio_set.get("sheets") or [], ensure_ascii=False),
-                 audio_set.get("voice"), audio_set.get("voice_trung"), audio_set.get("voice_nam"), _now()),
+                 audio_set.get("voice"), audio_set.get("voice_trung"), audio_set.get("voice_nam"), _now(),
+                 audio_set.get("tts_provider"),
+                 json.dumps(audio_set["voice_names"], ensure_ascii=False) if audio_set.get("voice_names") else None),
             )
             set_id = int(cur.lastrowid)
             now = _now()

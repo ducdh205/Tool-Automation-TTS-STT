@@ -18,3 +18,11 @@ def test_voice_for_falls_back_to_the_bac_voice():
     assert voice_for("Trung", src) == "A"
     assert voice_for("Nam", src) == "C"
     assert voices_label(src) == "Bắc: A · Trung: A · Nam: C"
+
+
+
+def test_voices_label_uses_names():
+    src = {"voice": "hn_a", "voice_trung": "hue_b", "voice_nam": None,
+           "voice_names": {"hn_a": "HN - A", "hue_b": "Huế - B"}}
+    assert voices_label(src) == "Bắc: HN - A · Trung: Huế - B · Nam: HN - A"
+    assert voices_label({**src, "voice_names": '{"hn_a": "HN - A"}'}) == "Bắc: HN - A · Trung: hue_b · Nam: HN - A"

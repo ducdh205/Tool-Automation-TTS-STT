@@ -17,7 +17,7 @@ FORMAT = "tts-stt-audio-set"
 VERSION = 1
 MANIFEST = "manifest.json"
 _WAV_NAME = re.compile(r"[A-Za-z0-9_\-]+\.wav")  # always used with fullmatch: "$" would let a trailing "\n" through
-_SET_TEXT = ("name", "source_file", "voice", "voice_trung", "voice_nam")
+_SET_TEXT = ("name", "source_file", "voice", "voice_trung", "voice_nam", "tts_provider")
 _TEXT_COLS = ("sheet", "tc_id", "turn", "feature", "priority", "region", "speaker", "expected", "text_raw",
               "text_tts", "skip_reason", "ref_text", "error", "updated_at")
 _INT_COLS = ("source_row", "enabled", "attempts")
@@ -104,6 +104,12 @@ def _check_values(manifest: dict[str, Any]) -> None:
     for k in _SET_TEXT:
         if audio_set.get(k) is not None and not isinstance(audio_set[k], str):
             bad(f"bộ audio (cột {k})")
+    if audio_set.get("tts_provider") not in (None, "vieneu", "vbee"):
+        bad("bộ audio (cột tts_provider)")
+    names = audio_set.get("voice_names")
+    if names is not None and not (isinstance(names, dict)
+                                  and all(isinstance(k, str) and isinstance(v, str) for k, v in names.items())):
+        bad("bộ audio (cột voice_names)")
     sheets = audio_set.get("sheets")
     if sheets is not None and not (isinstance(sheets, list) and all(isinstance(x, str) for x in sheets)):
         bad("bộ audio (cột sheets)")
