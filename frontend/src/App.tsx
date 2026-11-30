@@ -34,6 +34,8 @@ function countBy<T>(rows: Iterable<T>, key: (r: T) => string | undefined): Recor
 }
 
 const step1Selectable = (it: Item) => !!it.enabled && !!it.text_tts;
+/** A set's voice for the header: Vbee sets store codes, shown by their recorded names. */
+const voiceName = (s: AudioSet, voice: string | null | undefined) => (voice ? s.voice_names?.[voice] ?? voice : "mặc định");
 // Step 2 tests every row with audio, verified or not; the verify result is shown beside it.
 const step2Listed = (it: Item) => !!it.audio_path && it.status !== "Không áp dụng";
 const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled;
@@ -389,6 +391,8 @@ export default function App() {
   const block2Blocked = blockReason(laneBlocker(jobs, "block2", setId), "block2");
   const anyJob = jobs[0] ?? null;
   const current = sets.find((s) => s.id === setId);
+  // A set holding another provider's audio: Sinh / Sinh lại are refused (RunBar says why).
+  const mixedProvider = !!current?.tts_provider && current.tts_provider !== (settings?.tts_provider ?? "vieneu");
   const currentRun = appRuns.find((r) => r.id === appRunId);
   const pairRun = currentRun?.pair_run_id ? appRuns.find((r) => r.id === currentRun.pair_run_id) : undefined;
   // Both runs of one job in a fixed order (the older run = the first phone picked).
@@ -452,9 +456,9 @@ export default function App() {
             <h1 className="ellipsis">{current ? current.name : "Chưa có bộ audio"}</h1>
             {current && (
               <span className="muted small ellipsis" title={current.sheets.join(", ")}>
-                {current.source_file} · {current.sheets.length} sheet · giọng Bắc {current.voice ?? "mặc định"}
-                {" · "}Trung {current.voice_trung || current.voice || "mặc định"}
-                {" · "}Nam {current.voice_nam || current.voice || "mặc định"}
+                {current.source_file} · {current.sheets.length} sheet · giọng Bắc {voiceName(current, current.voice)}
+                {" · "}Trung {voiceName(current, current.voice_trung || current.voice)}
+                {" · "}Nam {voiceName(current, current.voice_nam || current.voice)}
               </span>
             )}
           </div>
@@ -465,6 +469,9 @@ export default function App() {
           selectedCount={selection.ids.size}
           onClearSelection={() => setSelection(emptySelection)}
           hasSet={setId !== null}
+          ttsProvider={settings?.tts_provider}
+          sttProvider={settings?.stt_provider}
+          setProvider={current?.tts_provider}
           jobs={jobs}
           blocked={appMode ? block2Blocked : block1Blocked}
           regenBlocked={regenBlocked}
@@ -528,7 +535,8 @@ export default function App() {
               if (pos >= 0) setSelection((s) => clickRow(s, visibleSelectable, pos, shift));
             }}
             onToggleAll={() => setSelection((s) => toggleAllVisible(s, visibleSelectable))}
-            onRegenerate={appMode || regenBlocked || settingsSaving ? undefined : (id) => startBlock1("regenerate", [id])}
+            onRegenerate={appMode || regenBlocked || settingsSaving || mixedProvider ? undefined
+              : (id) => startBlock1("regenerate", [id])}
           />
         )}
       </main>

@@ -17,18 +17,31 @@ const STATE: Record<string, { label: string; level: Level }> = {
   no_wda: { label: "Chưa kết nối iPhone", level: "warn" },
 };
 
+const VBEE_NO_DEVICE = "Vbee sinh audio trên máy chủ Vbee, không dùng CPU/GPU của máy này";
+
+/** The Vbee line on the reference STT row. */
+function vbeeSttStatus(health: Health): { level: Level; text: string } {
+  const v = health.vbee;
+  if (v?.token_exp != null && v.token_exp <= Date.now() / 1000) return { level: "bad", text: "Token hết hạn" };
+  if (v?.ok) return { level: "ok", text: "Vbee · Đã kết nối" };
+  return { level: v?.ok === null ? "off" : "bad", text: "Chưa kết nối" };
+}
+
 /** Ready to test = reference STT up and at least one phone connected; else the first thing to fix. */
 export function readiness(health: Health | null, device: DeviceStatus | null): { ready: boolean; hint: string | null } {
   const online = device?.devices.some((d) => d.state === "device") ?? false;
+  const vbeeStt = health?.stt_provider === "vbee";
+  const sttUp = vbeeStt ? health?.vbee?.ok === true : !!health?.wyoming;
   let hint: string | null = null;
-  if (!health?.wyoming) hint = "Chưa chạy STT tham chiếu — Verify sẽ không dùng được";
+  if (!sttUp) hint = vbeeStt ? "Chưa kết nối Vbee — Verify sẽ không dùng được"
+    : "Chưa chạy STT tham chiếu — Verify sẽ không dùng được";
   else if (device && !device.adb && !device.ios) hint = "Không tìm thấy adb";
   else if (device && device.devices.length === 0) hint = "Cắm điện thoại qua USB và bật Gỡ lỗi USB";
   else if (device && !online && device.devices.some((d) => d.state === "unauthorized"))
     hint = 'Mở khóa điện thoại và bấm "Cho phép" gỡ lỗi USB';
   else if (device && !online && device.devices.some((d) => d.state === "no_wda"))
     hint = "Bấm \"Kết nối iPhone\" ở khung Thiết bị";
-  return { ready: !!health?.wyoming && online, hint };
+  return { ready: sttUp && online, hint };
 }
 
 function readOpen(): boolean {
@@ -110,8 +123,11 @@ export function TestbenchPanel({ health, device, jobRunning }: {
 
   const installing = tts?.install.state === "running";
   const locked = jobRunning || installing;
-  const gpuLocked = locked || tts?.nvidia === false;
-  const gpuTitle = locked ? BUSY : tts?.nvidia === false ? NO_NVIDIA : tts?.gpu_name ?? "GPU";
+  // Vbee speaks in the cloud: the CPU / GPU choice (and the CUDA installer) only apply to VieNeu.
+  const vbeeTts = health?.tts_provider === "vbee";
+  const gpuLocked = locked || vbeeTts || tts?.nvidia === false;
+  const cpuTitle = vbeeTts ? VBEE_NO_DEVICE : locked ? BUSY : "Chạy bằng CPU";
+  const gpuTitle = vbeeTts ? VBEE_NO_DEVICE : locked ? BUSY : tts?.nvidia === false ? NO_NVIDIA : tts?.gpu_name ?? "GPU";
   const phones = device?.devices ?? [];
 
   return (
@@ -144,19 +160,23 @@ export function TestbenchPanel({ health, device, jobRunning }: {
             })}
           </Row>
           <Row label="STT tham chiếu">
-            {health?.wyoming
-              ? <Status level="ok" text="Sẵn sàng" />
-              : <Status level={health ? "bad" : "off"} text="Chưa chạy" title={health?.wyoming_error ?? undefined} />}
+            {health?.stt_provider === "vbee"
+              ? <Status {...vbeeSttStatus(health)} title={health.vbee?.message ?? undefined} />
+              : health?.wyoming
+                ? <Status level="ok" text="Sẵn sàng" />
+                : <Status level={health ? "bad" : "off"} text="Chưa chạy" title={health?.wyoming_error ?? undefined} />}
           </Row>
           <Row label="Sinh audio (TTS)">
             <div className="tb-switch" role="radiogroup" aria-label="Thiết bị sinh audio">
               <button aria-pressed={tts?.device !== "cuda"} className={tts?.device !== "cuda" ? "on" : ""}
-                disabled={!tts || locked} title={locked ? BUSY : "Chạy bằng CPU"} onClick={() => choose("cpu")}>CPU</button>
+                disabled={!tts || locked || vbeeTts} title={cpuTitle} onClick={() => choose("cpu")}>CPU</button>
               <button aria-pressed={tts?.device === "cuda"} className={tts?.device === "cuda" ? "on" : ""}
                 disabled={!tts || gpuLocked} title={gpuTitle} onClick={() => choose("cuda")}>GPU</button>
             </div>
-            {tts && <span className="tb-sub">{tts.device === "cuda" ? `GPU · ${tts.gpu_name ?? "CUDA"}` : "CPU"}</span>}
-            {tts?.device === "cuda" && tts.active === "cpu" && (
+            {tts && <span className="tb-sub">
+              {vbeeTts ? "Vbee (đám mây)" : tts.device === "cuda" ? `GPU · ${tts.gpu_name ?? "CUDA"}` : "CPU"}
+            </span>}
+            {!vbeeTts && tts?.device === "cuda" && tts.active === "cpu" && (
               <Status level="warn" text="Không nạp được GPU, đang dùng CPU" title={tts.load_error ?? undefined} />
             )}
             {installing && (
@@ -168,7 +188,9 @@ export function TestbenchPanel({ health, device, jobRunning }: {
             {tts?.install.state === "failed" && (
               <div className="tb-install bad">
                 <span>{tts.install.error}</span>
-                <button className="link-btn" onClick={install}>Thử lại</button>
+                <button className="link-btn" onClick={install} disabled={vbeeTts} title={vbeeTts ? VBEE_NO_DEVICE : undefined}>
+                  Thử lại
+                </button>
               </div>
             )}
             {error && <span className="tb-error">{error}</span>}

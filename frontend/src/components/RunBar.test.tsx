@@ -88,3 +88,27 @@ describe("RunBar", () => {
     expect(screen.getByText(/Đã chọn 2/)).toBeTruthy();
   });
 });
+
+describe("RunBar providers", () => {
+  it("names the providers in use", () => {
+    render(<RunBar {...props({ ttsProvider: "vbee", sttProvider: "wyoming" })} />);
+    expect(screen.getByText("TTS: Vbee · STT: Wyoming")).toBeTruthy();
+  });
+
+  it("describes a Vbee regeneration", () => {
+    render(<RunBar {...props({ ttsProvider: "vbee", sttProvider: "vbee" })} />);
+    expect(screen.getByText(/^Sinh lại/).closest("button")!.title)
+      .toBe("Sinh audio mới (đổi nhẹ ngắt nghỉ/tốc độ) — sau đó bấm Verify lại");
+  });
+
+  it("locks Sinh / Sinh lại on a set spoken by the other provider, not Verify", () => {
+    render(<RunBar {...props({ ttsProvider: "vbee", sttProvider: "wyoming", setProvider: "vieneu" })} />);
+    const msg = "Bộ này sinh bằng VieNeu — chuyển TTS về VieNeu để sinh tiếp, hoặc tạo bộ mới";
+    for (const label of [/^Sinh audio/, /^Sinh lại/]) {
+      const b = screen.getByText(label).closest("button")!;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe(msg);
+    }
+    expect(screen.getByText(/^Verify/).closest("button")!.disabled).toBe(false);
+  });
+});

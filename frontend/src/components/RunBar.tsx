@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Job } from "../api";
+import type { Job, SttProvider, TtsProvider } from "../api";
 import { STATUS_CLASS } from "../status";
 import { Icon } from "./Icon";
 import { Popover } from "./Popover";
@@ -33,14 +33,28 @@ interface Props {
   appActions?: ReactNode;
   selectedCount: number;
   onClearSelection: () => void;
+  /** Providers in use (shown beside the buttons). */
+  ttsProvider?: TtsProvider;
+  sttProvider?: SttProvider;
+  /** Provider of the audio the open set holds: another TTS provider may not add to it. */
+  setProvider?: TtsProvider | null;
 }
+
+const NAMES: Record<TtsProvider | SttProvider, string> = { vieneu: "VieNeu", vbee: "Vbee", wyoming: "Wyoming" };
+/** Same words as the API's 409, so the button explains itself before the click. */
+export const mixedProviderReason = (held: TtsProvider) =>
+  `Bộ này sinh bằng ${NAMES[held]} — chuyển TTS về ${NAMES[held]} để sinh tiếp, hoặc tạo bộ mới`;
 
 export function RunBar(p: Props) {
   const n = p.selectedCount;
   const scope = n ? String(n) : "tất cả";
   const actionDisabled = !!p.blocked || p.settingsSaving;
   const why = p.blocked ?? undefined;
-  const regenWhy = p.regenBlocked === undefined ? p.blocked : p.regenBlocked;
+  const tts = p.ttsProvider ?? "vieneu";
+  const mixed = p.setProvider && p.setProvider !== tts ? mixedProviderReason(p.setProvider) : null;
+  const regenWhy = mixed ?? (p.regenBlocked === undefined ? p.blocked : p.regenBlocked);
+  const regenTitle = tts === "vbee" ? "Sinh audio mới (đổi nhẹ ngắt nghỉ/tốc độ) — sau đó bấm Verify lại"
+    : "Sinh audio mới (seed khác) — sau đó bấm Verify lại";
   // Empty statuses only add noise; the active one stays so the filter can be seen and cleared.
   const chips = p.statuses.filter((s) => (p.summary[s] ?? 0) > 0 || p.filter === s);
 
@@ -51,16 +65,20 @@ export function RunBar(p: Props) {
           <>
             <button className="btn" onClick={p.onImport} disabled={p.settingsSaving}><Icon name="upload" />Nạp file</button>
             <span className="divider" />
-            <button className="btn primary" onClick={p.onGenerate} disabled={!p.hasSet || actionDisabled} title={why}>
+            <button className="btn primary" onClick={p.onGenerate} disabled={!p.hasSet || actionDisabled || !!mixed}
+              title={mixed ?? why}>
               <Icon name="play" />Sinh audio ({scope})
             </button>
             <button className="btn primary" onClick={p.onVerify} disabled={!p.hasSet || actionDisabled} title={why}>
               <Icon name="check" />Verify ({scope})
             </button>
             <button className="btn" onClick={p.onRegenerate} disabled={!p.hasSet || !!regenWhy || !!p.settingsSaving}
-              title={regenWhy ?? "Sinh audio mới (seed khác) — sau đó bấm Verify lại"}>
+              title={regenWhy ?? regenTitle}>
               <Icon name="refresh" />Sinh lại ({n ? n : "tất cả không đạt"})
             </button>
+            {p.ttsProvider && (
+              <span className="provider-badge">TTS: {NAMES[tts]} · STT: {NAMES[p.sttProvider ?? "wyoming"]}</span>
+            )}
             <span className="spacer" />
             {p.settingsControls}
             <Popover buttonClassName="btn" panelLabel="Xuất báo cáo" align="right" disabled={!p.hasSet}

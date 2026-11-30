@@ -118,3 +118,45 @@ describe("TestbenchPanel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Mở rộng" })).toBeTruthy());
   });
 });
+
+describe("TestbenchPanel with Vbee", () => {
+  const VBEE_OK = { ok: true, message: "Đã kết nối Vbee", token_exp: null, has_central: true };
+  const NO_DEVICE = "Vbee sinh audio trên máy chủ Vbee, không dùng CPU/GPU của máy này";
+  beforeEach(() => localStorage.clear());  // an earlier test leaves the panel collapsed
+
+  it("readiness checks the Vbee connection instead of Wyoming", () => {
+    const vbeeStt: Health = { ...HEALTHY, wyoming: false, stt_provider: "vbee", vbee: VBEE_OK };
+    expect(readiness(vbeeStt, ONE)).toEqual({ ready: true, hint: null });
+    const notConnected = { ...vbeeStt, vbee: { ...VBEE_OK, ok: false } };
+    expect(readiness(notConnected, ONE))
+      .toEqual({ ready: false, hint: "Chưa kết nối Vbee — Verify sẽ không dùng được" });
+  });
+
+  it("greys CPU / GPU and says the audio is made by Vbee", async () => {
+    vi.spyOn(api, "ttsDevice").mockResolvedValue(tts({ device: "cuda", active: "cpu", install: { state: "failed", log_tail: [], error: "lỗi cài" } }));
+    render(<TestbenchPanel health={{ ...HEALTHY, tts_provider: "vbee", vbee: VBEE_OK }} device={ONE} jobRunning={false} />);
+    expect(await screen.findByText("Vbee (đám mây)")).toBeTruthy();
+    for (const name of ["CPU", "GPU"]) {
+      const b = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe(NO_DEVICE);
+    }
+    expect(screen.queryByText("Không nạp được GPU, đang dùng CPU")).toBeNull();
+    expect((screen.getByRole("button", { name: "Thử lại" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the Vbee state on the reference STT row", async () => {
+    await renderPanel(tts(), { health: { ...HEALTHY, wyoming: false, stt_provider: "vbee", vbee: VBEE_OK } });
+    expect(screen.getByText("Vbee · Đã kết nối")).toBeTruthy();
+  });
+
+  it("an expired token reads as such on the STT row", async () => {
+    await renderPanel(tts(), { health: { ...HEALTHY, stt_provider: "vbee", vbee: { ...VBEE_OK, token_exp: 1000 } } });
+    expect(screen.getByText("Token hết hạn")).toBeTruthy();
+  });
+
+  it("back on VieNeu the switch works as before", async () => {
+    await renderPanel(tts(), { health: { ...HEALTHY, tts_provider: "vieneu" } });
+    expect((screen.getByRole("button", { name: "GPU" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
