@@ -28,6 +28,8 @@ _LOG = logging.getLogger(__name__)
 MAX_CONSECUTIVE_ERRORS = 3
 MISSING_AUDIO = "Không tìm thấy file audio — bấm Sinh lại"
 VBEE_BAD_CREDENTIALS = "Token/App-Id Vbee không hợp lệ hoặc đã hết hạn"
+# Errors about one sentence (too long for sync, synthesis failed, link unusable): never a reason to stop the job.
+VBEE_ROW_ERRORS = {"TEXT_TOO_LONG", "TTS_FAILED", "DOWNLOAD"}
 
 
 def _voice_names(tts: TtsEngine, voices: dict[str, str | None]) -> dict[str, str] | None:
@@ -61,7 +63,8 @@ async def run_generate(
     # and record them on the set so its header matches the audio being produced.
     voices = active_voices(settings)
     if store.get_audio_set(audio_set_id) is not None:
-        store.set_voices(audio_set_id, **voices, voice_names=_voice_names(tts, voices))
+        names = await asyncio.to_thread(_voice_names, tts, voices)  # may list Vbee voices over the network
+        store.set_voices(audio_set_id, **voices, voice_names=names)
         if store.provider_of(audio_set_id) is None:  # the API refuses a set holding another provider's audio
             store.set_tts_provider(audio_set_id, settings.tts_provider)
     query = store.items_for_regenerate if regenerate else store.items_for_generate
@@ -78,7 +81,9 @@ async def run_generate(
             continue
         text = item["text_tts"]
         attempt = item["attempts"] if regenerate else 0
-        voice = voice_for(item.get("region"), voices)
+        # Vbee in sync mode has no central voice: central rows use the Bắc voice (the mode may drop mid-job).
+        row_voices = voices if getattr(tts, "has_central", True) else {**voices, "voice_trung": None}
+        voice = voice_for(item.get("region"), row_voices)
         try:
             path = await cache.get_or_synthesize(tts, text, voice, attempt, speed=settings.voice_speed)
             if not store.record_generated(item["id"], str(path), attempt + 1, text_tts=text):
@@ -87,6 +92,10 @@ async def run_generate(
         except VbeeError as e:  # cloud TTS: a bad token or a repeated refusal (no credits) stops the job
             _LOG.warning("block1 item %s Vbee failed: %s", item["id"], e)
             store.record_error(item["id"], str(e), text_tts=text)
+            if e.code in VBEE_ROW_ERRORS:
+                streak = (None, 0)
+                emit(ProgressEvent("", "item", done + 1, total, item=store.get_item(item["id"])))
+                continue
             key = (e.code, e.message)
             streak = (key, streak[1] + 1 if streak[0] == key else 1)
             stop = None

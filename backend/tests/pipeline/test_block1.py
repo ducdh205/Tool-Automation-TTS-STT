@@ -421,3 +421,54 @@ async def test_generate_with_vbee_uses_vbee_voices_and_records_names(env):
     s = store.get_audio_set(set_id)
     assert tts.used == ["hn_female_ngochuyen_full_48k-fhg"] and s["voice"] == "hn_female_ngochuyen_full_48k-fhg"
     assert s["voice_names"] == {"hn_female_ngochuyen_full_48k-fhg": "HN - Ngọc Huyền"}
+
+
+# -- final review fixes (Vbee) ----------------------------------------------------
+async def test_row_level_vbee_errors_never_stop_the_job(env):
+    """Review I1: a run of over-long sentences fails those rows only."""
+    store, settings, cache = env
+    texts = ["l1", "l2", "l3", "l4"]
+    set_id = make_set(store, texts)
+    err = VbeeError("TEXT_TOO_LONG", 400, "Câu dài quá 300 ký tự — Vbee chế độ sync không sinh được")
+    events = await generate(store, set_id, FailingTts({t: err for t in texts[:3]}), cache, settings)
+    assert events[-1].kind == "done"
+    assert store.summary(set_id) == {ItemStatus.ERROR.value: 3, ItemStatus.GENERATED.value: 1}
+
+
+async def test_voice_names_are_listed_off_the_event_loop(env):
+    """Review I2: label_for may hit the network; it must not run on the loop thread."""
+    import threading
+
+    store, settings, cache = env
+    set_id = make_set(store, ["t1"])
+    loop_thread = threading.current_thread()
+    seen: list[bool] = []
+
+    class LabelTts(FakeTts):
+        def label_for(self, voice_id):
+            seen.append(threading.current_thread() is loop_thread)
+            return None
+
+    await generate(store, set_id, LabelTts(), cache, settings)
+    assert seen and not any(seen)
+
+
+async def test_central_rows_use_the_north_voice_without_central_voices(env):
+    """Review I3: in Vbee sync mode no voice is central; Trung rows fall back to the Bắc voice."""
+    store, settings, cache = env
+    items = [InputItem(sheet="S", tc_id=f"TC-{i}", turn="1", feature="", priority="", region=r, speaker="",
+                       text_raw=t, expected="", source_row=i) for i, (r, t) in enumerate([("Trung", "ba"), ("Nam", "bốn")])]
+    set_id = store.create_audio_set("s", "f.xlsx", ["S"], "x", items)
+    settings.tts_provider = "vbee"
+    settings.vbee_voice, settings.vbee_voice_trung, settings.vbee_voice_nam = "hn_a", "hue_b", "sg_c"
+    used: dict[str, str] = {}
+
+    class SyncTts(FakeTts):
+        has_central = False
+
+        def synthesize(self, text, voice, attempt):
+            used[text] = voice
+            return super().synthesize(text, voice, attempt)
+
+    await generate(store, set_id, SyncTts(), cache, settings)
+    assert used == {"ba": "hn_a", "bốn": "sg_c"}

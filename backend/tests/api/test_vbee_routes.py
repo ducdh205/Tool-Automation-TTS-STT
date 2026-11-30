@@ -68,7 +68,11 @@ def ctx(client):
 
 
 def connect(client, token=TOKEN):
-    return client.post("/api/vbee/test", json={"app_id": "app", "token": token})
+    """Save the credentials (and a Bắc voice, which generating with Vbee needs)."""
+    r = client.post("/api/vbee/test", json={"app_id": "app", "token": token})
+    if r.json().get("ok"):
+        ctx(client).settings.vbee_voice = "hn_female_ngochuyen_full_48k-fhg"
+    return r
 
 
 def test_vbee_test_saves_only_on_success(client):
@@ -227,3 +231,23 @@ def test_vbee_set_locks_to_vbee_and_unlocks_after_reset(client, tmp_path):
     wait_job_end(client)
     s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
     assert s["tts_provider"] == "vieneu"
+
+
+
+def test_generate_needs_a_north_vbee_voice(client, tmp_path):
+    """Review I4: connected but no voice picked yet."""
+    set_id = create_set(client, tmp_path)
+    connect(client)
+    client.put("/api/providers", json={"tts": "vbee", "stt": "wyoming"})
+    ctx(client).settings.vbee_voice = None
+    for action in ("generate", "regenerate"):
+        r = client.post(f"/api/audio-sets/{set_id}/{action}")
+        assert r.status_code == 409 and r.json()["detail"] == "Chọn giọng Vbee miền Bắc trước"
+
+
+def test_vbee_region_voice_can_be_cleared(client):
+    """Review I3: null clears a Vbee region voice; an omitted field keeps it."""
+    ctx(client).settings.vbee_voice_trung = "hue_b"
+    s = client.get("/api/settings").json()
+    assert client.put("/api/settings", json={**s, "vbee_voice_trung": None}).status_code == 200
+    assert ctx(client).settings.vbee_voice_trung is None
