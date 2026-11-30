@@ -41,8 +41,11 @@ class AudioCache:
         key = cache_key(text, voice, attempt, tts.version, speed)
         if self.exists(key):
             return self.path_for(key)
-        audio, sr = await asyncio.to_thread(tts.synthesize, text, voice, attempt)
-        if not is_normal(speed):
+        if getattr(tts, "native_speed", False):
+            audio, sr = await asyncio.to_thread(tts.synthesize, text, voice, attempt, speed=speed)
+        else:
+            audio, sr = await asyncio.to_thread(tts.synthesize, text, voice, attempt)
+        if not is_normal(speed) and not getattr(tts, "native_speed", False):
             audio = await asyncio.to_thread(change_speed, audio, speed)
         return await asyncio.to_thread(self.write, key, audio, sr)
 

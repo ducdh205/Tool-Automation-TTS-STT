@@ -70,3 +70,27 @@ async def test_get_or_synthesize_applies_speed(tmp_path):
     assert sf.read(fast)[1] == 48000
     await cache.get_or_synthesize(tts, "bật đèn", "v", 0, speed=1.25)
     assert tts.calls == 3  # second fast request is a cache hit
+
+
+def test_native_speed_engine_skips_time_stretch(tmp_path, monkeypatch):
+    import asyncio
+
+    from tts_stt_tool.tts import cache as cache_mod
+
+    def no_stretch(*a, **k):
+        raise AssertionError("change_speed must not run for a native-speed engine")
+
+    monkeypatch.setattr(cache_mod, "change_speed", no_stretch)
+
+    class NativeTts:
+        version = "native-1"
+        native_speed = True
+        speeds: list[float] = []
+
+        def synthesize(self, text, voice, attempt, speed=1.0):
+            self.speeds.append(speed)
+            return np.zeros(1600, dtype="float32"), 16000
+
+    tts = NativeTts()
+    path = asyncio.run(AudioCache(tmp_path).get_or_synthesize(tts, "bật đèn", "v", 0, speed=1.2))
+    assert path.is_file() and tts.speeds == [1.2]

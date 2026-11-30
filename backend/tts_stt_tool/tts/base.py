@@ -12,6 +12,9 @@ import numpy as np
 class VoiceInfo:
     id: str
     label: str
+    region: str | None = None  # "Bắc" | "Trung" | "Nam" when the engine knows it (Vbee); VieNeu puts it in the label
+    demo: str | None = None  # a ready-made sample URL (Vbee), played instead of synthesizing a preview
+    credit_factor: float | None = None  # Vbee: credits charged per character
 
 
 class TtsEngine(Protocol):
@@ -20,5 +23,9 @@ class TtsEngine(Protocol):
     def voices(self) -> list[VoiceInfo]: ...
 
     def synthesize(self, text: str, voice: str, attempt: int) -> tuple[np.ndarray, int]:
-        """Return (mono float32 audio, sample rate). ``attempt > 0`` must vary the output."""
+        """Return (mono float32 audio, sample rate). ``attempt > 0`` must vary the output.
+
+        An engine with ``native_speed = True`` also takes ``speed=`` and applies it itself; the cache then
+        skips its own time-stretch.
+        """
         ...
