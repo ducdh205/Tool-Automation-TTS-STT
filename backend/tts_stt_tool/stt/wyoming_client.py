@@ -18,7 +18,11 @@ CHUNK_BYTES = 2048
 
 
 class SttError(Exception):
-    """Reference STT failed (connection, timeout, protocol)."""
+    """Reference STT failed (connection, timeout, protocol). ``auth``: credentials rejected, stop at once."""
+
+    def __init__(self, *args: object, auth: bool = False) -> None:
+        super().__init__(*args)
+        self.auth = auth
 
 
 class SttEngine(Protocol):
