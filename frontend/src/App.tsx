@@ -267,11 +267,31 @@ export default function App() {
     }
   };
 
-  const rerunApp = async (runId: number, serial: string) => {
-    if (setId === null || !sel2.ids.size) return;
+  // Cases of the shown run that "Chạy lại câu sai" runs again.
+  const failedCases = useMemo(() => {
+    const wrong: number[] = [];
+    const opError: number[] = [];
+    for (const it of items) {
+      if (!step2Selectable(it)) continue;
+      const st = appResults.get(it.id)?.status;
+      if (st === "Sai") wrong.push(it.id);
+      else if (st === "Lỗi thao tác") opError.push(it.id);
+    }
+    return { wrong, opError };
+  }, [items, appResults]);
+
+  /** Runs ``itemIds`` (from the wrong-case menu) or the picked cases again inside ``runId``. */
+  const rerunApp = async (runId: number, serial: string, itemIds?: number[]) => {
+    const ids = itemIds ?? [...sel2.ids];
+    if (setId === null || !ids.length) return;
     try {
       setJobLogs([]);
-      const r = await api.rerunAppRun(runId, serial, [...sel2.ids]);
+      const r = await api.rerunAppRun(runId, serial, ids);
+      if (itemIds) {
+        // the re-run rows turn "Chờ": a "Sai" filter would hide exactly the rows being run
+        setFilter("all");
+        notify(`Đang chạy lại ${ids.length} câu trong lần test #${runId}; kết quả cũ được giữ làm lịch sử.`);
+      }
       setJobs((js) => upsertJob(js, jobAfterStart(r.job_id, finishedJobs.current, "block2", setId)));
       await Promise.all([loadAppRuns(setId, runId), loadAppResults(runId)]);
     } catch (e) {
@@ -511,6 +531,7 @@ export default function App() {
             onSaveProfile={saveProfile}
             onResume={resumeApp}
             onRerun={rerunApp}
+            failed={failedCases}
             onSelectRun={setAppRunId}
             onSetThreshold={setRunThreshold}
           />

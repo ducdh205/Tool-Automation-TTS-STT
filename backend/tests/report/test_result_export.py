@@ -2,9 +2,14 @@ from pathlib import Path
 
 import openpyxl
 
+from tts_stt_tool.compare.score import compare
 from tts_stt_tool.report.result_export import (
+    HISTORY_HEADER,
+    HISTORY_HEADERS,
+    HISTORY_SHEET,
     OVERVIEW_SHEET,
     RESULT_HEADERS,
+    attempts,
     build_result_report,
     result_suffix,
     result_values,
@@ -187,3 +192,72 @@ def test_screenshot_in_plain_sheet(tmp_path):
     _real_png(s.by_tc["TC2"]["screenshot_path"])
     ws = build(s, tmp_path)[SHEET]
     assert set(_images_by_cell(ws)) == {"I3"}
+
+
+def _rerun(session):
+    """TC2 (Fail) is run again and passes; TC3 (Lỗi thao tác) is run again and fails."""
+    store, run_id = session.store, session.run_id
+    ids = {session.by_tc[t]["item_id"]: t for t in ("TC2", "TC3")}
+    assert store.rerun_app_results(run_id, list(ids)) == 2
+    for r in store.app_results(run_id):
+        if ids.get(r["item_id"]) == "TC2":
+            store.record_app_result(r["id"], AppStatus.PASSED, "mở cửa sổ", compare("mở cửa sổ", "mở cửa sổ"), None, "")
+        elif ids.get(r["item_id"]) == "TC3":
+            store.record_app_result(r["id"], AppStatus.FAILED, "tắt điện", compare("tắt đèn", "tắt điện"), None, "")
+
+
+def test_attempts_oldest_first(session):
+    _rerun(session)
+    r = {x["tc_id"]: x for x in session.store.app_results(session.run_id)}["TC2"]
+    a = attempts(r)
+    assert [x["status"] for x in a] == ["Sai", "Đúng"]
+    assert a[0]["app_text"] == "mở cửa số" and a[0]["tc_id"] == "TC2"
+    assert attempts(session.by_tc["TC1"]) == [session.by_tc["TC1"]]
+
+
+def test_history_column_lists_earlier_runs(tmp_path, session):
+    _rerun(session)
+    ws = build(session, tmp_path)[SHEET]
+    assert [ws[f"{c}4"].value for c in "DEFGH"] == [*RESULT_HEADERS, HISTORY_HEADER]
+    assert ws["E6"].value == "Pass" and ws["E7"].value == "Fail"
+    assert ws["H5"].value is None
+    assert ws["H6"].value.startswith('Lần 1: Fail — "mở cửa số" (MER ')
+    assert ws["H7"].value == "Lần 1: Lỗi thao tác: Mic không bật"
+    assert ws.auto_filter.ref == "A4:H8"
+
+
+def test_no_history_column_or_sheet_without_reruns(tmp_path, session):
+    wb = build(session, tmp_path)
+    assert HISTORY_SHEET not in wb.sheetnames
+    assert wb[SHEET]["H4"].value is None
+
+
+def test_history_sheet_has_every_attempt(tmp_path, session):
+    _rerun(session)
+    wb = build(session, tmp_path)
+    assert wb.sheetnames == [OVERVIEW_SHEET, HISTORY_SHEET, SHEET]
+    ws = wb[HISTORY_SHEET]
+    assert [c.value for c in ws[1]] == HISTORY_HEADERS
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    col = {h: i for i, h in enumerate(HISTORY_HEADERS)}
+    assert [(r[col["TC_ID"]], r[col["Lần"]], r[col["Kết quả"]]) for r in rows] == [
+        ("TC2", "1", "Fail"), ("TC2", "2 (hiện tại)", "Pass"),
+        ("TC3", "1", "Lỗi thao tác: Mic không bật"), ("TC3", "2 (hiện tại)", "Fail"),
+    ]
+    assert rows[0][col["Text app nghe được"]] == "mở cửa số"
+
+
+def test_history_in_plain_sheet(tmp_path):
+    s = make_session(tmp_path, source=False)
+    _rerun(s)
+    ws = build(s, tmp_path)[SHEET]
+    assert ws.cell(1, 10).value == HISTORY_HEADER
+    assert ws.cell(3, 10).value.startswith("Lần 1: Fail")
+
+
+def test_overview_counts_reruns(tmp_path, session):
+    _rerun(session)
+    ws = build(session, tmp_path)[OVERVIEW_SHEET]
+    values = {ws.cell(r, 1).value: ws.cell(r, 2).value for r in range(1, ws.max_row + 1)}
+    assert values["Số câu đã chạy lại"] == 2
+    assert values["Đúng sau khi chạy lại"] == 1

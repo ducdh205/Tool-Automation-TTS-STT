@@ -4,7 +4,9 @@ import zipfile
 import openpyxl
 
 from backend.tests.report.conftest import SHEET
+from tts_stt_tool.compare.score import compare
 from tts_stt_tool.report.session_zip import build_session_zip, session_root_name
+from tts_stt_tool.store.db import AppStatus
 
 
 def open_zip(session, tmp_path, **kw):
@@ -71,3 +73,14 @@ def test_zip_result_workbook(tmp_path, session):
 def test_profile_written_when_given(tmp_path, session):
     z, _, root = open_zip(session, tmp_path, profile={"name": "Vita Work (dev)", "package": "vn.vita"})
     assert '"package": "vn.vita"' in z.read(f"{root}/thong_tin_phien.txt").decode("utf-8-sig")
+
+
+def test_case_text_lists_earlier_runs(tmp_path, session):
+    item = session.by_tc["TC2"]["item_id"]
+    session.store.rerun_app_results(session.run_id, [item])
+    r = next(x for x in session.store.app_results(session.run_id) if x["item_id"] == item)
+    session.store.record_app_result(r["id"], AppStatus.PASSED, "mở cửa sổ", compare("mở cửa sổ", "mở cửa sổ"), None, "")
+    z, _, root = open_zip(session, tmp_path, audio="all")
+    text = z.read(f"{root}/{SHEET}/PASS_TC2/luot1_ketqua.txt").decode("utf-8-sig")
+    assert "Kết quả: Đúng" in text
+    assert '\nCác lần chạy trước:\nLần 1: Fail — "mở cửa số"' in text

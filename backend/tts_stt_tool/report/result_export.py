@@ -3,6 +3,9 @@
 The selected sheets keep their content and formatting; a summary sheet goes first and each sheet
 gets four result columns (text, verdict, note, screenshot) after its last used column. Without the input file (csv input, sets made
 before the file was kept, file gone) every sheet is a plain table instead.
+
+When cases were run again inside the run, each sheet gets a fifth column with the earlier runs of
+the case, and a "Lịch sử chạy lại" sheet lists every run of those cases (oldest first).
 """
 
 from __future__ import annotations
@@ -27,6 +30,12 @@ OVERVIEW_SHEET = "Tổng hợp phiên"
 RESULT_HEADERS = ["Text app nghe được", "Kết quả", "Ghi chú", "Ảnh màn hình"]
 _RESULT_WIDTHS = (40, 14, 50, 34)
 _RESULT_WRAP = (True, False, True, True)
+HISTORY_HEADER = "Các lần chạy trước"
+_HISTORY_WIDTH = 60
+HISTORY_SHEET = "Lịch sử chạy lại"
+HISTORY_HEADERS = ["Sheet", "TC_ID", "Lượt", "Câu đọc", "Lần", "Thời gian", "Text app nghe được", "Kết quả",
+                   "Ghi chú"]
+_HISTORY_WIDTHS = (24, 14, 8, 40, 14, 20, 40, 24, 50)
 SHOT_HEIGHT_PX = 480  # height the screenshot is shown at in its cell
 SHOT_STORE_PX = 1600  # height the embedded image keeps, so zooming in / resizing it stays sharp
 _SHOT_ROW_PT = SHOT_HEIGHT_PX * 0.75 + 6  # row height in points that fits the shown image
@@ -55,6 +64,34 @@ def result_values(result: dict[str, Any]) -> tuple[str, str, str]:
         note += f" · câu đã đọc: {result['text_tts']}"
     verdict = "Pass" if status == AppStatus.PASSED.value else "Fail"
     return result.get("app_text") or "(app không trả câu)", verdict, note
+
+
+def attempts(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every run of a case in its run, oldest first; the last one is ``result`` itself.
+
+    An earlier run keeps the case's fields (TC_ID, sheet, …) with its own verdict, text and scores.
+    """
+    out = []
+    for h in reversed(result.get("history") or []):
+        a = {**result, **h, "history": []}
+        if a.get("text_tts") is None:  # attempts saved before the snapshot existed
+            a["text_tts"] = result.get("text_tts")
+        out.append(a)
+    return [*out, result]
+
+
+def history_text(result: dict[str, Any]) -> str:
+    """The earlier runs of a case, one line each (Lần 1: Fail — "…" (MER …)); empty when run once."""
+    lines = []
+    for n, a in enumerate(attempts(result)[:-1], start=1):
+        text, verdict, note = result_values(a)
+        line = f"Lần {n}: {verdict or a['status']}"
+        if text:
+            line += f' — "{text}"'
+        if note:
+            line += f" ({note})"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _source(audio_set: dict[str, Any]) -> Path | None:
@@ -105,11 +142,20 @@ def _write_screenshot(ws: Any, row: int, col: int, result: dict[str, Any]) -> No
     dim.height = max(dim.height or 0, _SHOT_ROW_PT)
 
 
-def _write_results(ws: Any, row: int, first_col: int, result: dict[str, Any]) -> None:
+def _write_results(ws: Any, row: int, first_col: int, result: dict[str, Any], history: bool) -> None:
     for i, value in enumerate(result_values(result)):
         c = ws.cell(row=row, column=first_col + i, value=value or None)
         c.alignment = Alignment(vertical="top", wrap_text=_RESULT_WRAP[i])
     _write_screenshot(ws, row, first_col + 3, result)
+    if history:
+        c = ws.cell(row=row, column=first_col + len(RESULT_HEADERS), value=history_text(result) or None)
+        c.alignment = Alignment(vertical="top", wrap_text=True)
+
+
+def _result_headers(history: bool) -> list[tuple[str, int]]:
+    """(header, width) of the columns added to each sheet."""
+    out = list(zip(RESULT_HEADERS, _RESULT_WIDTHS))
+    return out + [(HISTORY_HEADER, _HISTORY_WIDTH)] if history else out
 
 
 def _last_column(ws: Any, header_row: int, last_row: int) -> int:
@@ -120,11 +166,12 @@ def _last_column(ws: Any, header_row: int, last_row: int) -> int:
     return max(cols) if cols else ws.max_column
 
 
-def _fill_source_sheet(ws: Any, header_row: int, results: list[dict[str, Any]]) -> None:
+def _fill_source_sheet(ws: Any, header_row: int, results: list[dict[str, Any]], history: bool) -> None:
     last_row = max([r.get("source_row") or 0 for r in results] + [ws.max_row])
     last = _last_column(ws, header_row, last_row)
     model = ws.cell(row=header_row, column=last)
-    for i, name in enumerate(RESULT_HEADERS):
+    headers = _result_headers(history)
+    for i, (name, width) in enumerate(headers):
         col = last + 1 + i
         c = ws.cell(row=header_row, column=col, value=name)
         if model.has_style:
@@ -132,27 +179,27 @@ def _fill_source_sheet(ws: Any, header_row: int, results: list[dict[str, Any]]) 
             c.alignment = copy(model.alignment)
         else:
             c.font, c.fill = BOLD, HEADER_FILL
-        ws.column_dimensions[get_column_letter(col)].width = _RESULT_WIDTHS[i]
+        ws.column_dimensions[get_column_letter(col)].width = width
     for r in results:
         if r.get("source_row"):
-            _write_results(ws, r["source_row"], last + 1, r)
+            _write_results(ws, r["source_row"], last + 1, r, history)
     if ws.auto_filter.ref:
         min_col, min_row, max_col, max_row = range_boundaries(ws.auto_filter.ref)
-        end = max(max_col, last + len(RESULT_HEADERS))
+        end = max(max_col, last + len(headers))
         ws.auto_filter.ref = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(end)}{max_row}"
 
 
-def _plain_sheet(wb: Any, name: str, results: list[dict[str, Any]]) -> None:
+def _plain_sheet(wb: Any, name: str, results: list[dict[str, Any]], history: bool) -> None:
     ws = wb.create_sheet(name[:31])
-    for i, h in enumerate(_PLAIN_HEADERS + RESULT_HEADERS, start=1):
+    for i, (h, width) in enumerate([*zip(_PLAIN_HEADERS, _PLAIN_WIDTHS), *_result_headers(history)], start=1):
         c = ws.cell(row=1, column=i, value=h)
         c.font, c.fill = BOLD, HEADER_FILL
-        ws.column_dimensions[get_column_letter(i)].width = (_PLAIN_WIDTHS + _RESULT_WIDTHS)[i - 1]
+        ws.column_dimensions[get_column_letter(i)].width = width
     for n, r in enumerate(results, start=2):
         for i, key in enumerate(_PLAIN_KEYS, start=1):
             c = ws.cell(row=n, column=i, value=r.get(key) or None)
             c.alignment = Alignment(vertical="top", wrap_text=key == "text_raw")
-        _write_results(ws, n, len(_PLAIN_KEYS) + 1, r)
+        _write_results(ws, n, len(_PLAIN_KEYS) + 1, r, history)
     ws.freeze_panes = "A2"
 
 
@@ -198,11 +245,39 @@ def _overview(wb: Any, store: Store, run_id: int, audio_set: dict[str, Any], res
         ws.append([label, value])
         ws.cell(row=ws.max_row, column=1).font = BOLD
     _app_overview(ws, store, run_id, results)
+    rerun = [r for r in results if r.get("history")]
+    if rerun:
+        ws.append([])
+        fixed = sum(1 for r in rerun if r["status"] == AppStatus.PASSED.value)
+        for label, value in (("Số câu đã chạy lại", len(rerun)), ("Đúng sau khi chạy lại", fixed)):
+            ws.append([label, value])
+            ws.cell(row=ws.max_row, column=1).font = BOLD
     ws.column_dimensions["A"].width = 30
     ws.column_dimensions["B"].width = 28
     for other in wb.worksheets:  # a second selected tab would open the file with sheets grouped
         other.sheet_view.tabSelected = other is ws
     wb.active = 0
+
+
+def _history_sheet(wb: Any, results: list[dict[str, Any]]) -> None:
+    """Every run of the cases run again, oldest first, right after the overview."""
+    ws = wb.create_sheet(HISTORY_SHEET, 1)
+    for i, (h, width) in enumerate(zip(HISTORY_HEADERS, _HISTORY_WIDTHS), start=1):
+        c = ws.cell(row=1, column=i, value=h)
+        c.font, c.fill = BOLD, HEADER_FILL
+        ws.column_dimensions[get_column_letter(i)].width = width
+    for r in results:
+        runs = attempts(r)
+        for n, a in enumerate(runs, start=1):
+            text, verdict, note = result_values(a)
+            when = (a.get("updated_at") or "")[:19].replace("T", " ")
+            ws.append([a.get("sheet"), a.get("tc_id"), a.get("turn"), a.get("text_tts"),
+                       f"{n} (hiện tại)" if n == len(runs) else str(n), when or None,
+                       text or None, verdict or a["status"], note or None])
+            for c in ws[ws.max_row]:
+                c.alignment = Alignment(vertical="top", wrap_text=True)
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
 
 
 def build_result_report(store: Store, run_id: int, out_path: Path) -> Path:
@@ -216,6 +291,7 @@ def build_result_report(store: Store, run_id: int, out_path: Path) -> Path:
     chosen = list(audio_set.get("sheets") or [])
     order = [s for s in chosen if s in by_sheet] + [s for s in by_sheet if s not in chosen]
 
+    history = any(r.get("history") for r in results)
     src = _source(audio_set)
     wb = None
     if src is not None:
@@ -234,15 +310,17 @@ def build_result_report(store: Store, run_id: int, out_path: Path) -> Path:
         header_row = int(audio_set.get("header_row") or 1)
         for sheet in order:
             if sheet in wb.sheetnames:
-                _fill_source_sheet(wb[sheet], header_row, by_sheet[sheet])
+                _fill_source_sheet(wb[sheet], header_row, by_sheet[sheet], history)
             else:  # a selected sheet the file no longer has
-                _plain_sheet(wb, sheet, by_sheet[sheet])
+                _plain_sheet(wb, sheet, by_sheet[sheet], history)
     else:
         wb = Workbook()
         wb.remove(wb.active)
         for sheet in order:
-            _plain_sheet(wb, sheet, by_sheet[sheet])
+            _plain_sheet(wb, sheet, by_sheet[sheet], history)
     _overview(wb, store, run_id, audio_set, results)
+    if history:
+        _history_sheet(wb, [r for s in order for r in by_sheet[s] if r.get("history")])
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)

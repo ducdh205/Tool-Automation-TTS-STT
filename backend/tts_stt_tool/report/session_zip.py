@@ -13,7 +13,7 @@ from tts_stt_tool.config import active_voices
 from tts_stt_tool.tts.regions import voices_label
 from tts_stt_tool.config import Settings
 from tts_stt_tool.report.excel import build_block1_report, format_ops
-from tts_stt_tool.report.result_export import build_result_report, result_suffix
+from tts_stt_tool.report.result_export import build_result_report, history_text, result_suffix
 from tts_stt_tool.report.device_label import device_name, device_tag, platform_label
 from tts_stt_tool.report.layout import case_folders, safe_component, turn_prefix
 from tts_stt_tool.store.db import AppStatus, Store
@@ -47,7 +47,9 @@ def _result_text(r: dict[str, Any], audio_missing: bool) -> str:
     lines.append(("Thời gian", r.get("updated_at")))
     if audio_missing:
         lines.append(("Ghi chú", "Không tìm thấy file audio"))
-    return "\n".join(f"{k}: {v if v is not None else ''}" for k, v in lines) + "\n"
+    out = "\n".join(f"{k}: {v if v is not None else ''}" for k, v in lines) + "\n"
+    past = history_text(r)
+    return out + f"\nCác lần chạy trước:\n{past}\n" if past else out
 
 
 def _session_info(store: Store, run: dict[str, Any], settings: Settings, results: list[dict[str, Any]],

@@ -118,6 +118,33 @@ describe("AppRunPanel", () => {
     expect((screen.getByText("Chạy lại (2) vào #7") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByText("Lần test mới (2)") as HTMLButtonElement).disabled).toBe(false);
   });
+  it("runs the shown run's wrong cases again in one click, from its own phone", () => {
+    const onRerun = vi.fn();
+    const failed = { wrong: [11, 12], opError: [13] };
+    render(<AppRunPanel {...panel({ runs: [run], runId: 7, failed, onRerun })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Chạy lại câu sai \(3\)/ }));
+    fireEvent.click(screen.getByText("Sai + Lỗi thao tác (3)"));
+    expect(onRerun).toHaveBeenLastCalledWith(7, "S", [11, 12, 13]);
+    fireEvent.click(screen.getByRole("button", { name: /Chạy lại câu sai \(3\)/ }));
+    fireEvent.click(screen.getByText("Chỉ câu Sai (2)"));
+    expect(onRerun).toHaveBeenLastCalledWith(7, "S", [11, 12]);
+    fireEvent.click(screen.getByRole("button", { name: /Chạy lại câu sai \(3\)/ }));
+    fireEvent.click(screen.getByText("Chỉ câu Lỗi thao tác (1)"));
+    expect(onRerun).toHaveBeenLastCalledWith(7, "S", [13]);
+  });
+  it("wrong-case re-run is off when nothing failed, while busy, or without the run's phone", () => {
+    const failed = { wrong: [11], opError: [] };
+    const btn = () => screen.getByRole("button", { name: /Chạy lại câu sai/ }) as HTMLButtonElement;
+    const { rerender } = render(<AppRunPanel {...panel({ runs: [run], runId: 7, failed: { wrong: [], opError: [] }, onRerun: () => {} })} />);
+    expect(btn().disabled).toBe(true);
+    rerender(<AppRunPanel {...panel({ runs: [run], runId: 7, failed, busy: true, onRerun: () => {} })} />);
+    expect(btn().disabled).toBe(true);
+    rerender(<AppRunPanel {...panel({ runs: [{ ...run, serial: "X" }], runId: 7, failed, onRerun: () => {} })} />);
+    expect(btn().disabled).toBe(true);
+    expect(btn().title).toContain("Cắm lại máy");
+    rerender(<AppRunPanel {...panel({ runs: [run], runId: 7, failed, onRerun: () => {} })} />);
+    expect(btn().disabled).toBe(false);
+  });
   it("without a pick there is no re-run button", () => {
     render(<AppRunPanel {...panel({ runs: [run], runId: 7, onRerun: () => {} })} />);
     expect(screen.queryByText(/Chạy lại/)).toBeNull();

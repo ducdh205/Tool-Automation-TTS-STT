@@ -22,8 +22,10 @@ interface Props {
   onExportForm: () => void;
   onExportZip: () => void;
   onResume: (runId: number) => void;
-  /** Runs the picked cases again inside the selected run (its other results stay). */
-  onRerun?: (runId: number, serial: string) => void;
+  /** Runs cases again inside the selected run (its other results stay): ``itemIds``, or the picked cases. */
+  onRerun?: (runId: number, serial: string, itemIds?: number[]) => void;
+  /** Item ids of the shown run's "Sai" and "Lỗi thao tác" cases that can be run again. */
+  failed?: { wrong: number[]; opError: number[] };
   onSelectRun: (runId: number | null) => void;
   /** Grades the selected run again: "Đúng" when MER ≤ the new threshold (0..1). */
   onSetThreshold?: (runId: number, werThreshold: number) => Promise<void>;
@@ -97,6 +99,15 @@ export function AppRunPanel(p: Props) {
   // Picking cases while a run is shown means "run these again": keep them in that run.
   const rerun = !!run && p.selectedCount > 0 && !!p.onRerun;
   const samePhone = !!run && !pairMode && run.serial === serial;
+  // "Chạy lại câu sai": always on the shown run's own phone, whatever the phone picker says.
+  const wrong = p.failed?.wrong ?? [];
+  const opError = p.failed?.opError ?? [];
+  const nFailed = wrong.length + opError.length;
+  const runPhone = !!run && ready.some((d) => d.serial === run.serial);
+  const failedBlocked = !run ? null
+    : p.blockedReason ?? (p.busy ? "Đang bận" : !nFailed ? `Lần test #${run.id} không còn câu Sai / Lỗi thao tác`
+      : !runPhone ? `Lần test #${run.id} chạy trên máy ${run.device_model ?? run.serial}: Cắm lại máy đó để chạy lại` : null);
+  const rerunFailed = (ids: number[]) => run && p.onRerun?.(run.id, run.serial, ids);
 
   // Past runs: only the newest few until asked for more; the selected run always stays listed.
   const [showAllRuns, setShowAllRuns] = useState(false);
@@ -182,7 +193,32 @@ export function AppRunPanel(p: Props) {
           <span>%</span>
         </label>
       )}
-      <button className="btn" disabled={!run || p.busy || pending === 0} onClick={() => run && p.onResume(run.id)}>
+      {p.onRerun && p.failed && run && (
+        <Popover buttonClassName={`btn ${nFailed && !failedBlocked ? "danger-soft" : ""}`} panelLabel="Chạy lại câu sai"
+          align="right" disabled={!!failedBlocked}
+          title={failedBlocked ?? `Chạy lại các câu chưa đúng ngay trong lần test #${run.id}`}
+          label={<><Icon name="refresh" />Chạy lại câu sai{nFailed ? ` (${nFailed})` : ""}<Icon name="chevron" size={13} /></>}>
+          {(_open, close) => (
+            <div className="menu">
+              <button className="menu-item" onClick={() => { close(); rerunFailed([...wrong, ...opError]); }}>
+                Sai + Lỗi thao tác ({nFailed})<small>Mọi câu chưa đúng của lần test #{run.id}</small>
+              </button>
+              <button className="menu-item" disabled={!wrong.length} onClick={() => { close(); rerunFailed(wrong); }}>
+                Chỉ câu Sai ({wrong.length})<small>App nghe ra chữ khác câu đọc</small>
+              </button>
+              <button className="menu-item" disabled={!opError.length} onClick={() => { close(); rerunFailed(opError); }}>
+                Chỉ câu Lỗi thao tác ({opError.length})<small>Không bấm được mic, app không trả lời…</small>
+              </button>
+              <div className="menu-note">
+                Chạy trên {run.device_model ?? run.serial}. Kết quả cũ được giữ làm lịch sử
+                (rê chuột lên trạng thái để xem) và có trong file Excel xuất ra.
+              </div>
+            </div>
+          )}
+        </Popover>
+      )}
+      <button className="btn" disabled={!run || p.busy || pending === 0} onClick={() => run && p.onResume(run.id)}
+        title="Chạy các câu còn Chờ (dừng giữa chừng) hoặc Lỗi thao tác; không lưu lịch sử">
         <Icon name="refresh" />Chạy tiếp{pending ? ` (${pending})` : ""}
       </button>
       <Popover buttonClassName="btn" panelLabel="Xuất phiên test" align="right" disabled={!run}

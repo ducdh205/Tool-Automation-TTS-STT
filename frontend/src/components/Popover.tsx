@@ -9,6 +9,8 @@ interface Props {
   buttonClassName?: string;
   className?: string;
   disabled?: boolean;
+  /** Trigger tooltip (e.g. why it is disabled); an icon-only trigger shows `panelLabel` when unset. */
+  title?: string;
   /** Panel edge that lines up with the trigger: "right" for triggers near the right edge of the screen. */
   align?: "left" | "right";
   /** Children get `open` so they can pause work (e.g. audio preview) while hidden, and `close` for menu items. */
@@ -17,7 +19,7 @@ interface Props {
 
 /** A button that toggles a floating panel; closes on outside click, Escape, or when disabled. */
 export function Popover({
-  label, panelLabel, iconOnly, buttonClassName = "btn", className = "", disabled, align = "left", children,
+  label, panelLabel, iconOnly, buttonClassName = "btn", className = "", disabled, title, align = "left", children,
 }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -50,7 +52,7 @@ export function Popover({
     <div className={`popover-anchor ${className}`} ref={root}>
       <button ref={trigger} type="button" className={buttonClassName} disabled={disabled}
         aria-expanded={open} aria-controls={id} aria-label={iconOnly ? panelLabel : undefined}
-        title={iconOnly ? panelLabel : undefined} onClick={() => setOpen((o) => !o)}>
+        title={title ?? (iconOnly ? panelLabel : undefined)} onClick={() => setOpen((o) => !o)}>
         {label}
       </button>
       <div id={id} role="dialog" aria-label={panelLabel} className={`popover ${align === "right" ? "align-right" : ""}`} hidden={!open}>
