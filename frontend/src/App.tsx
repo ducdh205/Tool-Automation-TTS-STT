@@ -96,6 +96,8 @@ export default function App() {
 
   const loadAppResults = useCallback(async (runId: number) => {
     const rows = await api.appResults(runId);
+    // Switching phones quickly: an older answer must not paint the other phone's results.
+    if (appRunRef.current !== runId) return;
     setAppResults(new Map(rows.map((r) => [r.item_id, r])));
   }, []);
 
@@ -417,6 +419,13 @@ export default function App() {
   const pairRun = currentRun?.pair_run_id ? appRuns.find((r) => r.id === currentRun.pair_run_id) : undefined;
   // Both runs of one job in a fixed order (the older run = the first phone picked).
   const pair = currentRun && pairRun ? ([currentRun, pairRun].sort((a, b) => a.id - b.id) as [AppRun, AppRun]) : null;
+  // Watching another phone in the device panel shows its results: the other run of this pair,
+  // else that phone's newest run in this set.
+  const followPhone = (serial: string) => {
+    if (!currentRun || currentRun.serial === serial) return;
+    const run = pairRun?.serial === serial ? pairRun : appRuns.find((r) => r.serial === serial);
+    if (run) setAppRunId(run.id);
+  };
   const listedItems = items.filter(step2Listed);
   const readyCount = items.filter(step2Selectable).length;
   const summary = appMode ? countBy(listedItems, (it) => appResults.get(it.id)?.status) : countBy(items, (it) => it.status);
@@ -566,6 +575,7 @@ export default function App() {
           device={device}
           jobLogs={logsFor(jobLogs, appRunId)}
           serial={currentRun?.serial ?? null}
+          onPick={followPhone}
           profile={profiles[0] ?? null}
           onProfileSaved={(p) => { setProfiles((ps) => ps.map((x) => (x.name === p.name ? p : x))); notify(`Đã lưu hồ sơ ${p.name}`); }}
         />

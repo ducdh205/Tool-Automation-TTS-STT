@@ -57,6 +57,21 @@ describe("AppRunPanel", () => {
     fireEvent.click(screen.getByText(/2 máy/, { selector: "button" }));
     expect(onStart).toHaveBeenCalledWith("S1", "Vita Work (dev)", "S2");
   });
+  it("runs on both phones by default when two are ready", () => {
+    const onStart = vi.fn();
+    const devices = [{ serial: "S1", state: "device", model: "M1" }, { serial: "S2", state: "device", model: "M2" }];
+    render(<AppRunPanel {...panel({ devices, onStart })} />);
+    expect((screen.getByRole("combobox", { name: "Thiết bị" }) as HTMLSelectElement).value).toBe("__pair__");
+    fireEvent.click(screen.getByText("Chạy trên 2 máy (tất cả)"));
+    expect(onStart).toHaveBeenCalledWith("S1", "Vita Work (dev)", "S2");
+  });
+  it("re-runs picked cases on the shown run's phone even in two-phone mode", () => {
+    const onRerun = vi.fn();
+    const devices = [{ serial: "S", state: "device", model: "M" }, { serial: "T", state: "device", model: "N" }];
+    render(<AppRunPanel {...panel({ devices, runs: [run], runId: 7, selectedCount: 2, onRerun })} />);
+    fireEvent.click(screen.getByText("Chạy lại (2) vào #7"));
+    expect(onRerun).toHaveBeenCalledWith(7, "S");
+  });
   it("asks for the second phone when more than two are ready", () => {
     const onStart = vi.fn();
     const devices = ["A", "B", "C"].map((s) => ({ serial: s, state: "device", model: `M${s}` }));

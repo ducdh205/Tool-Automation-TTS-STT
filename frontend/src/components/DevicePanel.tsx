@@ -184,9 +184,11 @@ interface Props {
   onProfileSaved?: (p: AppProfile) => void;
   /** Phone of the run on screen: the panel switches to it (two phones in one job). */
   serial?: string | null;
+  /** The user switched phones here: the result table follows (that phone's run). */
+  onPick?: (serial: string) => void;
 }
 
-export function DevicePanel({ device, jobLogs = [], profile = null, onProfileSaved, serial = null }: Props) {
+export function DevicePanel({ device, jobLogs = [], profile = null, onProfileSaved, serial = null, onPick }: Props) {
   const status = shownStatus(device);
   const [pinning, setPinning] = useState(false);
   const [pinned, setPinned] = useState<UiNodeInfo | null>(null);
@@ -266,7 +268,8 @@ export function DevicePanel({ device, jobLogs = [], profile = null, onProfileSav
         )}
       </div>
       {devices.length > 1 ? (
-        <select value={current?.serial} onChange={(e) => setPicked(e.target.value)}>
+        <select aria-label="Máy đang xem" value={current?.serial}
+          onChange={(e) => { setPicked(e.target.value); onPick?.(e.target.value); }}>
           {devices.map((d) => <option key={d.serial} value={d.serial}>{d.model ?? d.serial}</option>)}
         </select>
       ) : current ? (

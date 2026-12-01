@@ -43,13 +43,13 @@ const runLabel = (r: AppRun) => `#${r.id} · ${r.device_model ?? r.serial} · ${
 /** Step 2 actions, rendered inside the RunBar toolbar: start a run on the left, past runs and exports on the right. */
 export function AppRunPanel(p: Props) {
   const ready = p.devices.filter((d) => d.state === "device");
-  const [serial, setSerial] = useState<string>("");
+  // What the user picked (null = not yet): until then, two ready phones mean "both phones".
+  const [chosen, setChosen] = useState<string | null>(null);
   const [second, setSecond] = useState<string>("");
   const [profile, setProfile] = useState<string>("");
-  const pairMode = serial === PAIR && ready.length > 1;
-  useEffect(() => {
-    if (!(serial === PAIR && ready.length > 1) && !ready.some((d) => d.serial === serial)) setSerial(ready[0]?.serial ?? "");
-  }, [ready, serial]);
+  const chosenOk = chosen === PAIR ? ready.length > 1 : ready.some((d) => d.serial === chosen);
+  const serial = chosenOk && chosen !== null ? chosen : ready.length > 1 ? PAIR : ready[0]?.serial ?? "";
+  const pairMode = serial === PAIR;
   // Both phones: the first ready one plus the one picked (the only other one when there are two).
   const others = ready.slice(1);
   useEffect(() => { if (!others.some((d) => d.serial === second)) setSecond(others[0]?.serial ?? ""); }, [others, second]);
@@ -98,7 +98,8 @@ export function AppRunPanel(p: Props) {
   const canStart = !!serial && !!profile && !p.busy && p.readyCount > 0;
   // Picking cases while a run is shown means "run these again": keep them in that run.
   const rerun = !!run && p.selectedCount > 0 && !!p.onRerun;
-  const samePhone = !!run && !pairMode && run.serial === serial;
+  // A re-run stays on the shown run's own phone, whatever the phone picker says.
+  const samePhone = !!run && ready.some((d) => d.serial === run.serial);
   // "Chạy lại câu sai": always on the shown run's own phone, whatever the phone picker says.
   const wrong = p.failed?.wrong ?? [];
   const opError = p.failed?.opError ?? [];
@@ -119,9 +120,10 @@ export function AppRunPanel(p: Props) {
       {/* One phone is the usual case and the device panel already names it: only ask when there is a choice. */}
       {ready.length === 0 && <span className="muted small">Chưa có thiết bị</span>}
       {ready.length > 1 && (
-        <select className="compact-select" aria-label="Thiết bị" value={serial} onChange={(e) => setSerial(e.target.value)}>
-          {ready.map((d) => <option key={d.serial} value={d.serial}>{phoneName(d)}</option>)}
+        <select className="compact-select" aria-label="Thiết bị" value={serial} onChange={(e) => setChosen(e.target.value)}
+          title="Cả 2 máy: hai máy cùng nghe một lần phát, mỗi máy ghi kết quả vào lần test riêng">
           <option value={PAIR}>{ready.length === 2 ? `Cả 2 máy (${phoneName(ready[0])} + ${phoneName(ready[1])})` : "Cả 2 máy"}</option>
+          {ready.map((d) => <option key={d.serial} value={d.serial}>Chỉ {phoneName(d)}</option>)}
         </select>
       )}
       {pairMode && ready.length > 2 && (
@@ -148,10 +150,10 @@ export function AppRunPanel(p: Props) {
       )}
       {rerun && run && (
         <button className="btn primary" disabled={!canStart || !samePhone}
-          onClick={() => p.onRerun?.(run.id, serial)}
+          onClick={() => p.onRerun?.(run.id, run.serial)}
           title={p.blockedReason ?? (samePhone
-            ? `Chạy lại ${p.selectedCount} case đã chọn trong lần test #${run.id}; kết quả các case khác giữ nguyên, kết quả cũ lưu vào lịch sử`
-            : `Lần test #${run.id} chạy trên máy ${run.device_model ?? run.serial}: chọn máy đó, hoặc tạo lần test mới`)}>
+            ? `Chạy lại ${p.selectedCount} case đã chọn trong lần test #${run.id} trên ${run.device_model ?? run.serial}; kết quả các case khác giữ nguyên, kết quả cũ lưu vào lịch sử`
+            : `Lần test #${run.id} chạy trên máy ${run.device_model ?? run.serial}: cắm lại máy đó, hoặc tạo lần test mới`)}>
           <Icon name="refresh" />Chạy lại ({p.selectedCount}) vào #{run.id}
         </button>
       )}

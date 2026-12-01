@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DevicePanel } from "./DevicePanel";
 import { api, type DeviceStatus } from "../api";
 
@@ -52,6 +52,19 @@ describe("DevicePanel follows the shown run", () => {
     expect((pick as HTMLSelectElement).value).toBe("S2");
     rerender(<DevicePanel device={device} serial="S1" />);
     await waitFor(() => expect((screen.getByDisplayValue("M1") as HTMLSelectElement).value).toBe("S1"));
+  });
+  it("tells the app when the user switches phones (the result table follows)", async () => {
+    const device = ok({
+      adb: true, error: null, busy: [],
+      devices: [{ serial: "S1", state: "device", model: "M1" }, { serial: "S2", state: "device", model: "M2" }],
+    } as never);
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(new Blob(["x"]), { status: 200 })) as never;
+    globalThis.URL.createObjectURL = () => "blob:x";
+    globalThis.URL.revokeObjectURL = () => {};
+    const onPick = vi.fn();
+    render(<DevicePanel device={device} serial="S1" onPick={onPick} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Máy đang xem" }), { target: { value: "S2" } });
+    expect(onPick).toHaveBeenCalledWith("S2");
   });
 });
 
