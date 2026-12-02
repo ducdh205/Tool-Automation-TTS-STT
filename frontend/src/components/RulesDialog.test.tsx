@@ -1,0 +1,108 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ApiError, api } from "../api";
+import * as rulesFile from "../rulesFile";
+import { RulesDialog } from "./RulesDialog";
+
+const SAVED = { equivalents: { nha: "nhé", sđt: "số điện thoại" }, ignore: ["ạ"] };
+
+function setup(busy = false) {
+  vi.spyOn(api, "rules").mockResolvedValue(structuredClone(SAVED));
+  const save = vi.spyOn(api, "saveRules").mockImplementation(async (r) => ({ rules: r, changed: 3 }));
+  const onClose = vi.fn();
+  const onSaved = vi.fn();
+  render(<RulesDialog open busy={busy} onClose={onClose} onSaved={onSaved} />);
+  return { save, onClose, onSaved };
+}
+
+const words = () => screen.getAllByLabelText("Từ").map((el) => (el as HTMLInputElement).value);
+
+afterEach(() => vi.restoreAllMocks());
+
+test("shows the saved rules, one row each", async () => {
+  setup();
+  await waitFor(() => expect(words()).toEqual(["nha", "sđt", "ạ"]));
+  expect(screen.getByText("3 luật · chỉ áp ở Round 2")).toBeTruthy();
+});
+
+test("search filters on the word and its replacement", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.change(screen.getByLabelText("Tìm rules"), { target: { value: "điện" } });
+  expect(words()).toEqual(["sđt"]);
+});
+
+test("add, edit, delete then save sends the edited rules", async () => {
+  const { save, onSaved, onClose } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("+ Thêm"));
+  const row = screen.getAllByTestId("rule-row")[0];
+  fireEvent.change(within(row).getByLabelText("Loại"), { target: { value: "ignore" } });
+  fireEvent.change(within(row).getByLabelText("Từ"), { target: { value: "ơi" } });
+  const nha = screen.getAllByTestId("rule-row").find((r) => (within(r).getByLabelText("Từ") as HTMLInputElement).value === "nha")!;
+  fireEvent.change(within(nha).getByLabelText("Thay bằng"), { target: { value: "nhá" } });
+  const sdt = screen.getAllByTestId("rule-row").find((r) => (within(r).getByLabelText("Từ") as HTMLInputElement).value === "sđt")!;
+  fireEvent.click(within(sdt).getByTitle("Xoá"));
+  fireEvent.click(screen.getByText("Lưu"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ equivalents: { nha: "nhá" }, ignore: ["ơi", "ạ"] }));
+  expect(onSaved).toHaveBeenCalledWith(3);
+  expect(onClose).toHaveBeenCalled();
+});
+
+test("Huỷ closes without saving", async () => {
+  const { save, onClose } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("Huỷ"));
+  expect(onClose).toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a 422 lists the problems and keeps the popup open", async () => {
+  const { save, onClose } = setup();
+  save.mockRejectedValueOnce(new ApiError("x", 422, ["\"a\": từ và thay bằng giống nhau"]));
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("Lưu"));
+  expect(await screen.findByText("\"a\": từ và thay bằng giống nhau")).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("busy (a step 1 job runs) locks Lưu", async () => {
+  setup(true);
+  await waitFor(() => expect(words().length).toBe(3));
+  expect((screen.getByText("Lưu") as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("import previews a merge, then fills the table (not saved yet)", async () => {
+  const { save } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  const file = new File([JSON.stringify({ equivalents: { nha: "nhe", đt: "điện thoại" }, ignore: [5] })], "r.json",
+    { type: "application/json" });
+  fireEvent.change(screen.getByLabelText("Chọn file rules"), { target: { files: [file] } });
+  expect(await screen.findByText("1 mới, 1 ghi đè")).toBeTruthy();
+  expect(screen.getByText("nha: nhé → nhe")).toBeTruthy();
+  expect(screen.getByText(/Từ bỏ qua 5/)).toBeTruthy();
+  expect((screen.getByLabelText("Gộp") as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(screen.getByText("Áp vào bảng"));
+  expect(words()).toEqual(["nha", "sđt", "đt", "ạ"]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("import with Thay toàn bộ keeps only the file", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  const file = new File([JSON.stringify({ ignore: ["ơi"] })], "r.json", { type: "application/json" });
+  fireEvent.change(screen.getByLabelText("Chọn file rules"), { target: { files: [file] } });
+  await screen.findByText("Áp vào bảng");
+  fireEvent.click(screen.getByLabelText("Thay toàn bộ"));
+  fireEvent.click(screen.getByText("Áp vào bảng"));
+  expect(words()).toEqual(["ơi"]);
+});
+
+test("Tải mẫu and Xuất download JSON files", async () => {
+  const dl = vi.spyOn(rulesFile, "downloadJson").mockImplementation(() => {});
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("Tải mẫu"));
+  expect(dl).toHaveBeenCalledWith("rules-mau.json", rulesFile.RULES_TEMPLATE);
+  fireEvent.click(screen.getByText("Xuất"));
+  expect(dl).toHaveBeenCalledWith("rules.json", SAVED);
+});
