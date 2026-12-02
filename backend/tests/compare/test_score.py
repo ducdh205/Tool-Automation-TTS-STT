@@ -1,5 +1,6 @@
 import pytest
 
+from tts_stt_tool.compare.rules import load_rules
 from tts_stt_tool.compare.score import WordOp, compare
 
 
@@ -60,8 +61,9 @@ def test_numbers_compare_equal():
 
 
 @pytest.mark.parametrize("hyp", ["bật điều hòa nha", "bật điều hòa nhá", "bật điều hòa nhe", "bật điều hòa nhen"])
-def test_nhe_particles_are_one_word(hyp):
-    assert compare("Bật điều hòa nhé!", hyp).correct
+def test_nhe_particles_are_one_word_with_default_rules(hyp, tmp_path):
+    assert compare("Bật điều hòa nhé!", hyp, rules=load_rules(tmp_path)).correct
+    assert not compare("Bật điều hòa nhé!", hyp).correct  # Round 1 / Block 2: no rules
 
 
 def test_nha_inside_words_still_matches():

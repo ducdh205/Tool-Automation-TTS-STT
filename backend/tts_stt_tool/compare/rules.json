@@ -1,5 +1,5 @@
 {
-  "_comment": "Từ tương đương: khóa (chữ thường) được thay bằng giá trị trước khi so sánh. Thêm luật khi gặp dữ liệu thật. Từ đệm nha/nhá/nhe/nhen gộp về nhé: STT hay nghe lệch giữa chúng mà audio vẫn đúng.",
+  "_huong_dan": "equivalents: từ trái được đổi thành từ phải trước khi so sánh. ignore: từ/cụm từ bị bỏ khỏi cả câu gốc và câu STT. Không phân biệt hoa thường, chỉ khớp nguyên từ. Chỉ áp ở Round 2. Đây là bộ mặc định, chép sang data/rules.json lần đầu chạy.",
   "equivalents": {
     "sđt": "số điện thoại",
     "đt": "điện thoại",
@@ -7,5 +7,6 @@
     "nhá": "nhé",
     "nhe": "nhé",
     "nhen": "nhé"
-  }
+  },
+  "ignore": []
 }

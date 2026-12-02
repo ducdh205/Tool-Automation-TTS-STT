@@ -3,6 +3,7 @@ import unicodedata
 import pytest
 
 from tts_stt_tool.compare.normalize import normalize
+from tts_stt_tool.compare.rules import load_rules
 
 
 @pytest.mark.parametrize(
@@ -19,13 +20,18 @@ from tts_stt_tool.compare.normalize import normalize
         ("hai ngàn", "2000"),
         ("Bật  điều hoà\r\n", "bật điều hòa"),
         (unicodedata.normalize("NFD", "Bật điều hòa"), "Bật điều hòa"),
-        ("SĐT của anh", "số điện thoại của anh"),
         ("Hey Vita, bật đèn!", "hey vita bật đèn"),
         ("thuỷ", "thủy"),
     ],
 )
 def test_equivalent(a, b):
     assert normalize(a) == normalize(b)
+
+
+def test_default_rules_expand_abbreviations_only_in_round2(tmp_path):
+    rules = load_rules(tmp_path)
+    assert normalize("SĐT của anh", rules) == normalize("số điện thoại của anh", rules)
+    assert normalize("SĐT của anh") != normalize("số điện thoại của anh")
 
 
 @pytest.mark.parametrize(

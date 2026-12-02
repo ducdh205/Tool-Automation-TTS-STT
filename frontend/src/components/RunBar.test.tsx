@@ -112,3 +112,17 @@ describe("RunBar providers", () => {
     expect(screen.getByText(/^Verify/).closest("button")!.disabled).toBe(false);
   });
 });
+
+describe("RunBar rounds", () => {
+  it("picks the round sent to step 2 and opens the rules", () => {
+    const onRound = vi.fn();
+    const onOpenRules = vi.fn();
+    render(<RunBar {...props({ round: 2, onRound, onOpenRules })} />);
+    const select = screen.getByLabelText("Round sang Bước 2") as HTMLSelectElement;
+    expect(select.value).toBe("2");
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(onRound).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByText("Rules"));
+    expect(onOpenRules).toHaveBeenCalled();
+  });
+});

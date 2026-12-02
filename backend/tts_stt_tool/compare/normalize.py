@@ -5,17 +5,17 @@ One function for Block 1 and Block 2 so both blocks score the same way.
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 from functools import lru_cache
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tts_stt_tool.compare.vi_numbers import DIGITS, number_to_words
 
-_TENS_DIGITS = set(DIGITS[2:])  # "hai".."chín" can start a short-form tens number
+if TYPE_CHECKING:
+    from tts_stt_tool.compare.rules import Rules
 
-RULES_PATH = Path(__file__).with_name("rules.json")
+_TENS_DIGITS = set(DIGITS[2:])  # "hai".."chín" can start a short-form tens number
 
 _TONES = "̣̀́̃̉"  # huyền, sắc, ngã, hỏi, nặng
 # Two tone-placement conventions exist: "hòa / khỏe / thủy" and "hoà / khoẻ / thuỷ".
@@ -34,14 +34,25 @@ _AFTER_TENS = {"mốt": "một", "tư": "bốn", "lăm": "năm", "nhăm": "năm"
 _ALWAYS = {"lẻ": "linh", "ngàn": "nghìn"}
 
 
-@lru_cache(maxsize=1)
-def _equivalents() -> list[tuple[re.Pattern[str], str]]:
-    data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
-    pairs = sorted(data.get("equivalents", {}).items(), key=lambda kv: -len(kv[0]))
-    return [(re.compile(rf"(?<!\w){re.escape(k.lower())}(?!\w)"), v.lower()) for k, v in pairs]
+def _whole(word: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)")
 
 
-def _fix_old_tones(text: str) -> str:
+@lru_cache(maxsize=8)
+def _compiled(equivalents: tuple[tuple[str, str], ...], ignore: tuple[str, ...]) -> list[tuple[re.Pattern[str], str]]:
+    """Round 2 substitutions in order: equivalents (longest key first), then ignored words (removed)."""
+    eq = [(_whole(k), v) for k, v in sorted(equivalents, key=lambda kv: (-len(kv[0]), kv[0]))]  # fixed order
+
+    def swapped(w: str) -> str:  # an ignored phrase as the text reads once the equivalents ran ("làm ơn nha" → "…nhé")
+        for pattern, value in eq:
+            w = pattern.sub(value, w)
+        return w
+
+    phrases = {swapped(w) for w in ignore}
+    return eq + [(_whole(w), " ") for w in sorted(phrases, key=lambda w: (-len(w), w))]
+
+
+def fix_old_tones(text: str) -> str:
     def repl(m: re.Match[str]) -> str:
         if m.group(1):
             return m.group(1) + m.group(3) + m.group(2)
@@ -73,11 +84,10 @@ def _fold_number_variants(tokens: list[str]) -> list[str]:
     return out
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, rules: Rules | None = None) -> str:
+    """Canonical words for scoring; ``rules`` (Round 2 only) swap equivalent words and drop ignored ones."""
     s = unicodedata.normalize("NFC", text).lower()
-    s = _fix_old_tones(s)
-    for pattern, value in _equivalents():
-        s = pattern.sub(value, s)
+    s = fix_old_tones(s)
     s = _CLOCK.sub(r"\1 giờ \2", s)
     s = _THOUSANDS.sub(lambda m: m.group(0).replace(".", ""), s)
     s = _DECIMAL.sub(r"\1 phẩy \2", s)
@@ -86,4 +96,10 @@ def normalize(text: str) -> str:
     s = _HOUR.sub(r"\1 giờ", s)
     s = _NUMBER.sub(_number_words, s)
     s = _NON_WORD.sub(" ", s)
-    return " ".join(_fold_number_variants(s.split()))
+    s = " ".join(_fold_number_variants(s.split()))
+    if rules is not None:
+        # on the finished words: "50km" is "năm mươi km" and "Wi-Fi" is "wi fi" by now, as the rule keys are
+        for pattern, value in _compiled(tuple(rules.equivalents.items()), rules.ignore):
+            s = pattern.sub(value, s)
+        s = " ".join(s.split())
+    return s

@@ -95,10 +95,10 @@ it("asks before saving settings whether to wipe the progress of existing sets", 
   await screen.findByRole("button", { name: "Xóa bộ Bộ B" });
   fireEvent.click(trigger);
   const panel = within(within(bar).getByRole("dialog", { name: "Cài đặt chạy" }));
-  const wer = panel.getByRole("spinbutton", { name: /Ngưỡng MER/ });
+  const timeout = panel.getByRole("spinbutton", { name: "Thời gian chờ STT (giây)" });
 
   // Cancel: nothing is saved or deleted.
-  fireEvent.change(wer, { target: { value: "5" } });
+  fireEvent.change(timeout, { target: { value: "45" } });
   fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
   const ask = within(screen.getByRole("alertdialog", { name: "Xóa tiến trình cũ?" }));
   expect(ask.getByText(/2 bộ audio/)).toBeTruthy();
@@ -110,7 +110,7 @@ it("asks before saving settings whether to wipe the progress of existing sets", 
   fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
   const reloads = sets.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Lưu & xóa tiến trình" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, wer_threshold: 0.05 }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, stt_timeout_s: 45 }));
   await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(sets.mock.calls.length).toBeGreaterThan(reloads));
   expect(del).not.toHaveBeenCalled();
@@ -218,7 +218,7 @@ it("saves a human check and filters the wrong rows nobody checked yet", async ()
     id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
     speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
     enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 1, cer: 1, ops: [], error: null,
-    verify: "Chưa", human_check: null,
+    verify: "Chưa", human_check: null, r2_status: status as Item["r2_status"],
   });
   vi.spyOn(api, "profiles").mockResolvedValue([]);
   vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
@@ -252,7 +252,7 @@ it("step 2 locks the rows Block 1 has not approved and filters them", async () =
     id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
     speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
     enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 0, cer: 0, ops: [], error: null,
-    verify: status === "Đạt" ? "Đạt" : "Cần nghe lại", human_check,
+    verify: status === "Đạt" ? "Đạt" : "Cần nghe lại", human_check, r2_status: status as Item["r2_status"],
   });
   vi.spyOn(api, "profiles").mockResolvedValue([]);
   vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
@@ -285,4 +285,84 @@ it("step 2 locks the rows Block 1 has not approved and filters them", async () =
   fireEvent.click(chip);
   await waitFor(() => expect(screen.queryByText("TC-0")).toBeNull());
   expect(screen.getByText("TC-1")).toBeTruthy();
+});
+
+it("step 1: picks the round for step 2, filters on Round 2 and reports a rules save", async () => {
+  const mkSet = { id: 2, name: "Bộ B", source_file: "f.xlsx", sheets: ["S1"], voice: null, created_at: "",
+    summary: { "Audio không đạt": 1, "Đạt": 1 }, step2_round: 2 as const };
+  const row = (i: number, status: Item["status"], r2: Item["r2_status"]): Item => ({
+    id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
+    speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
+    enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 0, cer: 0, ops: [], error: null,
+    verify: status === "Đạt" ? "Đạt" : "Không đạt", human_check: null, r2_status: r2, r2_wer: 0, r2_ops: [],
+  });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  const sets = vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  const items = vi.spyOn(api, "items").mockResolvedValue([row(0, "Đạt", "Đạt"), row(1, "Audio không đạt", "Đạt"),
+    row(2, "Audio không đạt", "Audio không đạt")]);
+  const setRound = vi.spyOn(api, "setStep2Round").mockResolvedValue({ ...mkSet, step2_round: 1 });
+  vi.spyOn(api, "rules").mockResolvedValue({ equivalents: { nha: "nhé" }, ignore: [] });
+  vi.spyOn(api, "saveRules").mockResolvedValue({ rules: { equivalents: { nha: "nhé" }, ignore: [] }, changed: 4 });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1200, height: 600 } as DOMRect);
+
+  render(<App />);
+  await screen.findByText("TC-2");
+  // pass rate of each round, next to the title
+  expect(screen.getByText("Đạt R1").closest(".kpi")?.textContent).toContain("33,3%");
+  expect(screen.getByText("Đạt R2").closest(".kpi")?.textContent).toContain("66,7%");
+
+  fireEvent.click(screen.getByRole("button", { name: /R2 Đạt/ }));
+  await waitFor(() => expect(screen.queryByText("TC-2")).toBeNull());
+  expect(screen.getByText("TC-1")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Round sang Bước 2"), { target: { value: "1" } });
+  await waitFor(() => expect(setRound).toHaveBeenCalledWith(2, 1));
+  expect((screen.getByLabelText("Round sang Bước 2") as HTMLSelectElement).value).toBe("1");
+
+  fireEvent.click(screen.getByText("Rules"));
+  await screen.findByDisplayValue("nha");
+  items.mockClear();
+  sets.mockClear();
+  fireEvent.click(screen.getByText("Lưu"));
+  expect(await screen.findByText("Đã lưu rules · Round 2 chấm lại: 4 câu đổi trạng thái")).toBeTruthy();
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  await waitFor(() => expect(sets).toHaveBeenCalled()); // every set's Round 2 changed, not only the open one
+});
+
+it("a new MER threshold alone saves without wiping progress and reloads the re-scored rows", async () => {
+  const mk = (id: number, name: string) => ({ id, name, source_file: "f.xlsx", sheets: ["S1"], voice: null,
+    created_at: "", summary: { "Chờ": 1 } });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "sets").mockResolvedValue([mk(2, "Bộ B")]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "voices").mockResolvedValue([]);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  const items = vi.spyOn(api, "items").mockResolvedValue([]);
+  const save = vi.spyOn(api, "saveSettings").mockImplementation(async (values) => values);
+  const reset = vi.spyOn(api, "resetProgress");
+
+  render(<App />);
+  const bar = (await screen.findAllByRole("button", { name: "Nạp file" }))[0].closest(".runbar") as HTMLElement;
+  fireEvent.click(await within(bar).findByRole("button", { name: /MER ≤ 0%/ }));
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  const panel = within(within(bar).getByRole("dialog", { name: "Cài đặt chạy" }));
+  fireEvent.change(panel.getByRole("spinbutton", { name: /Ngưỡng MER/ }), { target: { value: "5" } });
+  items.mockClear();
+  fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, wer_threshold: 0.05 }));
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  expect(reset).not.toHaveBeenCalled();
 });

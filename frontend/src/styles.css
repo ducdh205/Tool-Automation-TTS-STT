@@ -255,7 +255,9 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 
 /* table */
 .table { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.table-body { flex: 1; overflow: auto; min-height: 0; }
+/* Both reserve the same scrollbar gutter, so the head's columns line up with the scrolling body's. */
+.table-body { flex: 1; overflow: auto; min-height: 0; scrollbar-gutter: stable; }
+.table > .row.head { flex: none; overflow: hidden; scrollbar-gutter: stable; }
 .row { display: grid; align-items: center; gap: 10px; padding: 0 10px; border-bottom: 1px solid var(--border); }
 .row > span { min-width: 0; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; height: 34px; background: var(--panel-2); }
@@ -387,3 +389,36 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 /* Two phones in one Block 2 job: switch the view between them. */
 .pair-tabs { display: inline-flex; gap: 4px; margin-left: 8px; }
 .pair-tabs .btn { padding: 2px 10px; }
+
+/* rules popup (Round 2) */
+.rules-modal { width: 760px; max-width: calc(100vw - 32px); height: 80vh; }
+.rules-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rules-toolbar .spacer, .rules-preview-actions .spacer { flex: 1; }
+.rules-table { min-height: 160px; }
+.rules-table .row { min-height: 36px; }
+.rules-table select, .rules-table .cell-input { width: 100%; }
+.rules-empty { padding: 16px; text-align: center; }
+.rules-preview { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--panel-2); display: flex; flex-direction: column; gap: 6px; }
+.rules-preview ul, .rules-errors { margin: 0; padding-left: 18px; font-size: 12px; max-height: 120px; overflow: auto; }
+.rules-preview-actions { display: flex; align-items: center; gap: 10px; }
+.rules-errors { color: var(--bad); }
+
+/* Column dividers: every cell stretches to the row's height (so the line runs top to bottom) and centers its content. */
+.row { align-items: stretch; gap: 0; padding-left: 2px; padding-right: 2px; }
+.row:not(.head) { padding-top: 0; padding-bottom: 0; }
+:where(.row > span) { display: flex; flex-wrap: wrap; align-items: center; align-content: center; }
+.row > span { padding: 6px 8px; }
+.row > span:first-child { padding-left: 6px; padding-right: 4px; }
+.row > span + span { border-left: 1px solid var(--border); }
+.row > span.num { justify-content: flex-end; column-gap: 4px; }
+.row .badge { overflow: hidden; text-overflow: ellipsis; }
+.rules-table .row.invalid { background: var(--bad-soft); }
+.rules-table .row.invalid .cell-input { border-color: var(--bad); }
+.row > .cell-tts { flex-wrap: nowrap; }
+.row > .cell-tc { align-content: center; }
+
+/* Round 2 */
+.cell-r2 { gap: 4px; }
+.r2-rules { color: var(--ok); font-size: 12px; font-weight: 700; cursor: help; }
+.round-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.round-pick select { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }

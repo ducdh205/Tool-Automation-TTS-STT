@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from tts_stt_tool.tts.vbee_engine import SYNC_VOICES, VbeeTts
+from tts_stt_tool.tts.vbee_engine import BASE_PAUSE, SYNC_VOICES, VbeeTts, shrink_pauses
 from tts_stt_tool.vbee.client import VbeeError, VbeeVoice, VbeeWebhookRejected
 
 
@@ -55,6 +55,16 @@ def test_voices_carry_region_from_code_prefix():
     assert eng.version == "vbee-v1" and eng.native_speed is True and eng.has_central is True
 
 
+def test_personal_and_community_voices_carry_region_and_group():
+    fake = FakeClient([v("hn_a"), VbeeVoice("n_hanoi_b", "B", None, None, 1, owner="PERSONAL"),
+                       VbeeVoice("c_danang_c", "C", None, None, 1, owner="COMMUNITY"),
+                       VbeeVoice("s_hcm_d", "D", None, None, 1, owner="COMMUNITY")])
+    got = engine(fake).voices()
+    assert [(x.id, x.region, x.group) for x in got] == [
+        ("hn_a", "Bắc", "Vbee"), ("n_hanoi_b", "Bắc", "Của tôi"), ("c_danang_c", "Trung", "Cộng đồng"),
+        ("s_hcm_d", "Nam", "Cộng đồng")]
+
+
 def test_synthesize_returns_float_mono_and_sr():
     audio, sr = engine(FakeClient()).synthesize("x", "hn_a", 0, speed=1.0)
     assert audio.dtype == np.float32 and audio.ndim == 1 and sr == 22050
@@ -66,15 +76,39 @@ def test_attempts_vary_speed_and_pause():
     eng.synthesize("x", "hn_a", 0, speed=1.0)
     eng.synthesize("x", "hn_a", 1, speed=1.0)
     eng.synthesize("x", "hn_a", 2, speed=1.3)
-    assert [c[2:] for c in fake.calls] == [(1.0, None), (1.05, {"sentenceBreak": 0.55, "mediumBreak": 0.3}),
-                                          (1.25, {"sentenceBreak": 0.65, "mediumBreak": 0.35})]
+    assert [c[2:] for c in fake.calls] == [
+        (1.0, BASE_PAUSE),
+        (1.05, {**BASE_PAUSE, "sentenceBreak": 0.45, "mediumBreak": 0.23}),
+        (1.25, {**BASE_PAUSE, "sentenceBreak": 0.5, "mediumBreak": 0.26})]
 
 
 def test_pause_is_capped():
     fake = FakeClient()
-    engine(fake).synthesize("x", "hn_a", 9, speed=1.3)
+    engine(fake).synthesize("x", "hn_a", 30, speed=1.3)
     _, _, speed, pause = fake.calls[0]
-    assert speed == 1.3 and pause == {"sentenceBreak": 1.0, "mediumBreak": 0.7}
+    assert speed == 1.25 and pause["sentenceBreak"] == 0.7 and pause["mediumBreak"] == 0.7
+
+
+def tone(seconds, sr=22050):
+    t = np.arange(int(seconds * sr)) / sr
+    return (0.3 * np.sin(2 * np.pi * 220 * t)).astype("float32")
+
+
+def quiet(seconds, sr=22050):
+    return np.zeros(int(seconds * sr), dtype="float32")
+
+
+def test_shrink_pauses_cuts_the_three_second_stop_and_trims_edges():
+    sr = 22050
+    audio = np.concatenate([quiet(1.0), tone(1.0), quiet(0.25), tone(0.5), quiet(3.0), tone(1.0), quiet(3.0)])
+    out = shrink_pauses(audio, sr)
+    # 0.1 lead + 1 + 0.25 (comma kept) + 0.5 + 0.7 (stop shortened) + 1 + 0.4 tail
+    assert abs(len(out) / sr - 3.95) < 0.03
+
+
+def test_shrink_pauses_leaves_silence_alone():
+    assert shrink_pauses(quiet(1.0), 22050).size == 22050
+    assert shrink_pauses(np.zeros(0, dtype="float32"), 22050).size == 0
 
 
 def test_webhook_rejection_falls_back_to_sync_and_stays_there():

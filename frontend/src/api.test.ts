@@ -76,3 +76,14 @@ test("JSON and FormData bodies are sent as before", async () => {
   await api.deleteSet(4);
   expect(fetchMock).toHaveBeenLastCalledWith("/api/audio-sets/4", { method: "DELETE" });
 });
+
+test("saveRules: a 422 with a list of problems becomes an ApiError carrying them", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ detail: { errors: ["\"a\": từ và thay bằng giống nhau", "x"] } }), {
+      status: 422, headers: { "Content-Type": "application/json" },
+    }),
+  ));
+  await expect(api.saveRules({ equivalents: { a: "a" }, ignore: [] })).rejects.toMatchObject({
+    status: 422, errors: ["\"a\": từ và thay bằng giống nhau", "x"],
+  });
+});

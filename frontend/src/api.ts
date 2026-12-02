@@ -18,7 +18,16 @@ export interface Item {
   wer: number | null; cer: number | null; ops: WordOp[]; error: string | null; verify: VerifyStatus;
   /** Only on "Audio không đạt" / "Cần nghe lại" rows; cleared when the row is verified again. */
   human_check?: HumanCheck | null;
+  /** Round 2: the same STT text scored with the rules (null until the row is verified). */
+  r2_wer?: number | null; r2_cer?: number | null; r2_ops?: WordOp[];
+  r2_status?: "Đạt" | "Audio không đạt" | "Cần nghe lại" | null;
 }
+
+/** Block 1 round whose verdict approves rows for step 2. */
+export type Round = 1 | 2;
+
+/** Round 2 rules: equivalent words (word → replacement) and ignored words. */
+export interface Rules { equivalents: Record<string, string>; ignore: string[] }
 
 export interface AudioSet {
   id: number; name: string; source_file: string; sheets: string[]; voice: string | null;
@@ -27,6 +36,8 @@ export interface AudioSet {
   tts_provider?: TtsProvider | null;
   /** Display name per voice code (Vbee sets store codes). */
   voice_names?: Record<string, string> | null;
+  /** Block 1 round that approves rows for step 2. */
+  step2_round?: Round;
 }
 
 export type MappingField = "text_col" | "id_col" | "region_col" | "expected_col" | "turn_col";
@@ -66,7 +77,11 @@ export type JobLane = "block1" | "block2";
 export interface Job { id: string; name: string; done: number; total: number; lane: JobLane; set_id: number | null;
   exclusive?: boolean }
 /** `region` (Bắc / Trung / Nam), `demo` (a ready sample URL) and `credit_factor` come from Vbee. */
-export interface Voice { id: string; label: string; region?: string | null; demo?: string | null; credit_factor?: number | null }
+export interface Voice {
+  id: string; label: string; region?: string | null; demo?: string | null; credit_factor?: number | null;
+  /** Vbee: whose voice it is ("Vbee" | "Của tôi" | "Cộng đồng"). */
+  group?: string | null;
+}
 /** state: device | unauthorized | offline (Android) · no_wda (iPhone seen, WebDriverAgent not answering). */
 export interface DeviceInfo { serial: string; state: string; model: string | null; platform?: "android" | "ios" }
 export type DeviceKey = "back" | "home" | "recents" | "enter" | "del" | "power" | "volup" | "voldown";
@@ -138,7 +153,8 @@ export interface UiNodeInfo { label: string; cls: string; bounds: number[]; clic
 
 /** A non-2xx answer; `status` 422 means "nothing to do / invalid choice", not a failure. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** One line per problem when the server lists several (invalid rules). */
+  constructor(message: string, readonly status: number, readonly errors: string[] = []) {
     super(message);
   }
 }
@@ -156,9 +172,11 @@ function withBody(method: string, body?: unknown): RequestInit {
 
 /** The server's ``detail`` message of a failed response, else ``fallback``. */
 async function failure(r: Response, fallback: string): Promise<ApiError> {
-  let msg = fallback;
-  try { msg = (await r.json()).detail ?? msg; } catch { /* not json */ }
-  return new ApiError(msg, r.status);
+  let detail: unknown = fallback;
+  try { detail = (await r.json()).detail ?? fallback; } catch { /* not json */ }
+  const errors = (detail as { errors?: unknown })?.errors;
+  if (Array.isArray(errors)) return new ApiError(errors.join(" · "), r.status, errors.map(String));
+  return new ApiError(String(detail), r.status);
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -221,6 +239,12 @@ export const api = {
   cancelJob: (jobId: string) => req<{ ok: boolean }>("POST", `/api/jobs/${jobId}/cancel`),
   jobs: () => req<Job[]>("GET", "/api/jobs"),
   settings: () => req<Settings>("GET", "/api/settings"),
+  /** `error`: the user's rules.json is broken and the defaults are in use until the rules are saved again. */
+  rules: () => req<Rules & { error?: string }>("GET", "/api/rules"),
+  /** 422 → ApiError with `errors` (one per invalid word); 409 while a step 1 job runs. Round 2 is scored again. */
+  saveRules: (r: Rules) => req<{ rules: Rules; changed: number }>("PUT", "/api/rules", r),
+  setStep2Round: (setId: number, round: Round) =>
+    req<AudioSet>("PUT", `/api/audio-sets/${setId}/step2-round`, { round }),
   saveSettings: (s: Settings) => req<Settings>("PUT", "/api/settings", s),
   voices: () => req<Voice[]>("GET", "/api/voices"),
   setProviders: (tts: TtsProvider, stt: SttProvider) => req<Settings>("PUT", "/api/providers", { tts, stt }),

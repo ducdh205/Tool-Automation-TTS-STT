@@ -46,6 +46,22 @@ describe("VoicePicker with Vbee", () => {
     expect(own[0].textContent).toContain("Huế - B · ×2 credit");
   });
 
+  it("lists the account's and the community's voices in their own groups after Vbee's", async () => {
+    vi.spyOn(api, "voices").mockResolvedValue([
+      { ...VBEE[0], group: "Vbee" },
+      { id: "n_x", label: "Giọng riêng", region: "Bắc", group: "Của tôi" },
+      { id: "n_y", label: "Cộng đồng Y", region: "Bắc", group: "Cộng đồng" },
+      { id: "s_z", label: "Cộng đồng Z", region: "Nam", group: "Cộng đồng" },
+    ]);
+    picker();
+    fireEvent.focus(screen.getByLabelText("Miền Bắc"));
+    await screen.findAllByRole("group", { name: "Miền Bắc · Cộng đồng" });
+    const select = screen.getByLabelText("Miền Bắc");
+    const labels = [...select.querySelectorAll("optgroup")].map((g) => g.label);
+    expect(labels).toEqual(["Miền Bắc", "Miền Bắc · Của tôi", "Miền Bắc · Cộng đồng", "Vùng khác"]);
+    expect(select.querySelector('optgroup[label="Vùng khác"]')?.textContent).toContain("Cộng đồng Z");
+  });
+
   it("plays Vbee's own demo at 1x and synthesizes at another speed", async () => {
     const first = picker();
     fireEvent.click(screen.getByRole("button", { name: "Nghe thử giọng miền Bắc" }));

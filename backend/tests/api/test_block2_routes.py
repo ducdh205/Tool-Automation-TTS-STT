@@ -89,8 +89,8 @@ def test_app_run_needs_approved_audio(ctx):
     runs_before = len(c.get(f"/api/audio-sets/{set_id}/app-runs").json())
     r = c.post(f"/api/audio-sets/{set_id}/app-runs", json={"serial": "SER", "profile": name})
     assert r.status_code == 422
-    assert r.json()["detail"] == ("Chưa có câu nào qua Bước 1 (Đạt hoặc human check Đúng)"
-                                  " — verify hoặc human check ở Bước 1 trước")
+    assert r.json()["detail"] == ("Chưa có câu nào qua Bước 1 ở Round 2 (Đạt hoặc human check Đúng)"
+                                  " — verify, đổi round hoặc human check ở Bước 1 trước")
     assert len(c.get(f"/api/audio-sets/{set_id}/app-runs").json()) == runs_before
 
 

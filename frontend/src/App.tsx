@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, ApiError, STATUSES, type AppProfile, type AppResult, type AppRun, type AudioSet, type Health,
-  type HumanCheck, type Item, type Job, type ProgressEvent, type Settings, type SttProvider, type TtsProvider,
+  type HumanCheck, type Item, type Job, type ProgressEvent, type Round, type Settings, type SttProvider,
+  type TtsProvider,
 } from "./api";
 import { formatPct } from "./format";
 import {
-  APP_STATUSES, HUMAN_PENDING, NOT_APPROVED, canHumanCheck, humanCheckOf, passRate, step2Approved, withHumanCheck,
+  APP_STATUSES, HUMAN_PENDING, NOT_APPROVED, R2_FILTERS, canHumanCheck, humanCheckOf, passRate, step2Approved,
+  withHumanCheck,
 } from "./status";
 import { classifyEvent } from "./events";
 import { AppRunPanel } from "./components/AppRunPanel";
@@ -22,6 +24,7 @@ import { ImportDialog } from "./components/ImportDialog";
 import { DevicePanel } from "./components/DevicePanel";
 import { PairTabs } from "./components/PairTabs";
 import { ExportZipDialog, type ZipAudio } from "./components/ExportZipDialog";
+import { RulesDialog } from "./components/RulesDialog";
 import { clickRow, emptySelection, prune, toggleAllVisible, type Selection } from "./selection";
 import { useToast } from "./useToast";
 import { useDeviceStatus } from "./useDeviceStatus";
@@ -38,9 +41,14 @@ function countBy<T>(rows: Iterable<T>, key: (r: T) => string | undefined): Recor
 const step1Selectable = (it: Item) => !!it.enabled && !!it.text_tts;
 /** A set's voice for the header: Vbee sets store codes, shown by their recorded names. */
 const voiceName = (s: AudioSet, voice: string | null | undefined) => (voice ? s.voice_names?.[voice] ?? voice : "mặc định");
-// Step 2 lists every row with audio; only rows Block 1 approved (Đạt, or human check Đúng) can be picked.
+// Step 2 lists every row with audio; only rows the set's round approved (Đạt, or human check Đúng) can be picked.
 const step2Listed = (it: Item) => !!it.audio_path && it.status !== "Không áp dụng";
-const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled && step2Approved(it);
+const VERDICTS = ["Đạt", "Audio không đạt", "Cần nghe lại"];
+/** Đạt share of the rows a round scored. */
+const roundPass = (rows: Item[], of: (it: Item) => string | null | undefined) => {
+  const scored = rows.map(of).filter((s): s is string => !!s && VERDICTS.includes(s));
+  return passRate(scored.filter((s) => s === "Đạt").length, scored.filter((s) => s !== "Đạt").length);
+};
 
 export default function App() {
   const [section, setSection] = useState<Section>("step1");
@@ -56,7 +64,7 @@ export default function App() {
   jobsRef.current = jobs;
   const [filter, setFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
-  const [dialog, setDialog] = useState<"import" | "zip" | null>(null);
+  const [dialog, setDialog] = useState<"import" | "zip" | "rules" | null>(null);
   const { toast, notify } = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
@@ -75,6 +83,10 @@ export default function App() {
   const setIdRef = useRef<number | null>(null);
   const finishedJobs = useRef(new Set<string>());
   setIdRef.current = setId;
+  // The open set's Block 1 round that approves rows for step 2.
+  const round: Round = sets.find((s) => s.id === setId)?.step2_round ?? 2;
+  const step2Selectable = useCallback((it: Item) => step2Listed(it) && !!it.enabled && step2Approved(it, round),
+    [round]);
 
   // 422 = "nothing to do" (e.g. Verify with no generated audio): information, not a failure.
   const notifyError = (e: unknown) =>
@@ -144,7 +156,11 @@ export default function App() {
     try {
       setSettings(await api.saveSettings({ ...settings, ...changes }));
       if (!resetProgress) {
-        notify("Đã lưu cài đặt.");
+        const rescored = changes.wer_threshold !== undefined && changes.wer_threshold !== settings.wer_threshold;
+        notify(rescored ? "Đã lưu cài đặt và chấm lại Round 1, Round 2 theo ngưỡng MER mới." : "Đã lưu cài đặt.");
+        // the server scored both rounds again: show the new verdicts
+        const open = setIdRef.current;
+        if (rescored) await Promise.all([loadSets(), open !== null && loadItems(open)]).catch(() => {});
         return;
       }
       // Settings are saved either way; a failed reset is reported, not thrown back into the panel.
@@ -198,7 +214,7 @@ export default function App() {
   useEffect(() => {
     setSel1((s) => prune(s, new Set(items.filter(step1Selectable).map((i) => i.id))));
     setSel2((s) => prune(s, new Set(items.filter(step2Selectable).map((i) => i.id))));
-  }, [items]);
+  }, [items, step2Selectable]);
 
   // The tab opens once any row has audio, so earlier runs stay reachable; running needs approved rows (readyCount).
   const step2Ready = items.some(step2Listed);
@@ -250,14 +266,15 @@ export default function App() {
   const awaitsHumanCheck = useCallback((it: Item) => {
     const ar = appMode ? appResults.get(it.id) : undefined;
     if (appMode && !ar) return false;
-    return canHumanCheck(it, ar) && !humanCheckOf(it, ar);
-  }, [appMode, appResults]);
+    return canHumanCheck(it, ar, round) && !humanCheckOf(it, ar);
+  }, [appMode, appResults, round]);
   const matchesFilter = useCallback((it: Item) => {
     if (filter === "all") return true;
     if (filter === HUMAN_PENDING) return awaitsHumanCheck(it);
-    if (filter === NOT_APPROVED) return appMode && !step2Approved(it);
+    if (filter === NOT_APPROVED) return appMode && !step2Approved(it, round);
+    if ((R2_FILTERS as readonly string[]).includes(filter)) return !appMode && it.r2_status === filter.slice(3);
     return statusOf(it) === filter;
-  }, [filter, appMode, awaitsHumanCheck, statusOf]);
+  }, [filter, appMode, awaitsHumanCheck, statusOf, round]);
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((it) =>
@@ -294,7 +311,7 @@ export default function App() {
       else if (st === "Lỗi thao tác") opError.push(it.id);
     }
     return { wrong, opError };
-  }, [items, appResults]);
+  }, [items, appResults, step2Selectable]);
 
   /** Runs ``itemIds`` (from the wrong-case menu) or the picked cases again inside ``runId``. */
   const rerunApp = async (runId: number, serial: string, itemIds?: number[]) => {
@@ -348,6 +365,24 @@ export default function App() {
     } catch (e) {
       notify((e as Error).message, "error");
     }
+  };
+
+  const changeRound = async (r: Round) => {
+    if (setId === null) return;
+    try {
+      const saved = await api.setStep2Round(setId, r);
+      setSets((ss) => ss.map((s) => (s.id === saved.id ? { ...s, ...saved } : s)));
+      notify(`Bước 2 dùng kết quả Round ${r} của Bước 1.`);
+    } catch (e) {
+      notifyError(e);
+    }
+  };
+
+  const rulesSaved = (changed: number) => {
+    notify(`Đã lưu rules · Round 2 chấm lại: ${changed} câu đổi trạng thái`);
+    // Round 2 was scored again in every set: refresh the list too, not only the open set's rows
+    loadSets().catch(() => {});
+    if (setIdRef.current !== null) loadItems(setIdRef.current).catch(() => {});
   };
 
   const startBlock1 = async (action: "generate" | "verify" | "regenerate", ids: number[] | null) => {
@@ -461,7 +496,8 @@ export default function App() {
   const readyCount = items.filter(step2Selectable).length;
   const summary = appMode ? countBy(listedItems, (it) => appResults.get(it.id)?.status) : countBy(items, (it) => it.status);
   summary[HUMAN_PENDING] = (appMode ? listedItems : items).filter(awaitsHumanCheck).length;
-  if (appMode) summary[NOT_APPROVED] = listedItems.filter((it) => !step2Approved(it)).length;
+  if (appMode) summary[NOT_APPROVED] = listedItems.filter((it) => !step2Approved(it, round)).length;
+  else for (const f of R2_FILTERS) summary[f] = items.filter((it) => it.r2_status === f.slice(3)).length;
   const total = appMode ? listedItems.length : items.length;
 
   // Headline numbers next to the title: what the user checks after every run.
@@ -476,7 +512,10 @@ export default function App() {
     kpis = (
       <>
         <span className="kpi"><b>{items.length}</b> câu</span>
-        <span className="kpi ok"><b>{formatPct(passRatio)}</b> Đạt</span>
+        <span className="kpi ok" title="Round 1: câu STT chấm không dùng rules"><b>{formatPct(passRatio)}</b> <span>Đạt R1</span></span>
+        <span className="kpi ok" title="Round 2: cùng câu STT, chấm có áp rules">
+          <b>{formatPct(roundPass(items, (it) => it.r2_status))}</b> <span>Đạt R2</span>
+        </span>
         <span className={`kpi ${tooMany ? "bad" : ""}`} title={tooMany ? "Tỉ lệ loại vượt ngưỡng cảnh báo" : undefined}>
           <b>{formatPct(rejectRatio)}</b> Loại
         </span>
@@ -545,7 +584,10 @@ export default function App() {
           jobs={jobs}
           blocked={appMode ? block2Blocked : block1Blocked}
           regenBlocked={regenBlocked}
-          statuses={appMode ? [...APP_STATUSES, HUMAN_PENDING, NOT_APPROVED] : [...STATUSES, HUMAN_PENDING]}
+          statuses={appMode ? [...APP_STATUSES, HUMAN_PENDING, NOT_APPROVED] : [...STATUSES, ...R2_FILTERS, HUMAN_PENDING]}
+          round={round}
+          onRound={changeRound}
+          onOpenRules={() => setDialog("rules")}
           summary={summary}
           total={total}
           filter={filter}
@@ -597,6 +639,7 @@ export default function App() {
             items={visible}
             onPatch={patch}
             onHumanCheck={humanCheck}
+            round={round}
             app={appMode ? appResults : undefined}
             showSheet={(current?.sheets.length ?? 0) > 1}
             selected={selection.ids}
@@ -643,6 +686,8 @@ export default function App() {
           onExport={exportZip}
         />
       )}
+      <RulesDialog open={dialog === "rules"} busy={jobs.some((j) => j.lane === "block1")}
+        onClose={() => setDialog(null)} onSaved={rulesSaved} />
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
     </div>
   );

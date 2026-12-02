@@ -57,7 +57,7 @@ def test_report_sheets_and_overview(populated, tmp_path):
     assert wb.sheetnames == [SHEET_OVERVIEW, SHEET_VERIFY, SHEET_FAILED, SHEET_REVIEW, SHEET_SKIPPED,
                              SHEET_ERRORS]
     ov = wb[SHEET_OVERVIEW]
-    reject = find_value(ov, "Tỉ lệ audio bị loại")
+    reject = find_value(ov, "Tỉ lệ audio bị loại (Round 1)")
     assert reject.value == pytest.approx(2 / 9)
     assert reject.fill.fgColor.rgb.endswith("FFC7CE")
     assert find_value(ov, "Giọng").value == "Bắc: Ngọc Huyền · Trung: Ngọc Huyền · Nam: Ngọc Huyền"
@@ -70,7 +70,7 @@ def test_overview_no_warning_under_threshold(tmp_path):
     row = store.get_items(set_id)[0]
     store.record_verify(row["id"], "bật đèn", compare("bật đèn", "bật đèn"), ItemStatus.PASSED)
     out = build_block1_report(store, set_id, Settings(data_dir=tmp_path), tmp_path / "r.xlsx")
-    cell = find_value(openpyxl.load_workbook(out)[SHEET_OVERVIEW], "Tỉ lệ audio bị loại")
+    cell = find_value(openpyxl.load_workbook(out)[SHEET_OVERVIEW], "Tỉ lệ audio bị loại (Round 1)")
     assert cell.value == 0
     assert not cell.fill.fgColor.rgb.endswith("FFC7CE")
 
@@ -83,7 +83,7 @@ def test_needs_review_is_verified_but_not_rejected(tmp_path):
     store.record_verify(a["id"], "bật đèn pha xe", compare("bật đèn pha xe", "bật đèn pha xe"), ItemStatus.PASSED)
     store.record_verify(b["id"], "tắt xinh", compare("tắt sync", "tắt xinh"), ItemStatus.NEEDS_REVIEW)
     wb = openpyxl.load_workbook(build_block1_report(store, set_id, Settings(data_dir=tmp_path), tmp_path / "r.xlsx"))
-    assert find_value(wb[SHEET_OVERVIEW], "Tỉ lệ audio bị loại").value == 0
+    assert find_value(wb[SHEET_OVERVIEW], "Tỉ lệ audio bị loại (Round 1)").value == 0
     assert find_value(wb[SHEET_OVERVIEW], "Cần nghe lại").value == 1
     assert wb[SHEET_REVIEW].max_row == 1 + 1
     assert wb[SHEET_FAILED].max_row == 1
@@ -131,11 +131,11 @@ def test_human_check_column_and_overview(populated, tmp_path):
     failed = [i for i in store.get_items(set_id) if i["status"] == ItemStatus.AUDIO_FAILED.value]
     assert store.set_item_human_check(failed[0]["id"], "Đúng")
     wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
-    assert DETAIL_HEADERS[-2:] == ["Trạng thái", "Human check"]
+    assert DETAIL_HEADERS[-2:] == ["Trạng thái Round 2", "Human check"]
     ws = wb[SHEET_FAILED]
     assert [r[-1].value for r in ws.iter_rows(min_row=2)] == ["Đúng", None]
     assert [r[-2].value for r in ws.iter_rows(min_row=2)] == ["Audio không đạt"] * 2
-    assert find_value(wb[SHEET_OVERVIEW], "Human check (Bước 1)").value == "1 Đúng / 0 Sai / 1 chưa chấm"
+    assert find_value(wb[SHEET_OVERVIEW], "Human check (Bước 1, Round 2)").value == "1 Đúng / 0 Sai / 1 chưa chấm"
 
 
 def test_human_check_summary():
@@ -145,3 +145,40 @@ def test_human_check_summary():
             {"status": "Sai", "human_check": None}, {"status": "Đúng", "human_check": None}]
     assert human_check_summary(rows, ("Sai",)) == "1 Đúng / 1 Sai / 1 chưa chấm"
     assert human_check_summary([], ("Sai",)) == "0 Đúng / 0 Sai / 0 chưa chấm"
+
+
+def test_block1_report_has_round2_columns_and_overview(populated, tmp_path):
+    from tts_stt_tool.store.db import ScoreUpdate
+
+    store, set_id, settings = populated
+    failed = store.get_items(set_id, ItemStatus.AUDIO_FAILED)[0]
+    store.update_scores([ScoreUpdate(failed["id"], "sai rồi", None,
+                                     compare(failed["text_tts"], failed["text_tts"]), ItemStatus.PASSED)])
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
+    verify = wb[SHEET_VERIFY]
+    headers = [c.value for c in verify[1]]
+    assert headers[-5:] == ["Số lần sinh", "Trạng thái Round 1", "MER Round 2", "Trạng thái Round 2", "Human check"]
+    row = next(r for r in verify.iter_rows(min_row=2, values_only=True) if r[1] == failed["tc_id"])
+    assert row[headers.index("Trạng thái Round 1")] == "Audio không đạt"
+    assert row[headers.index("Trạng thái Round 2")] == "Đạt"
+    assert row[headers.index("MER Round 2")] == 0
+    assert verify.cell(row=2, column=headers.index("MER Round 2") + 1).number_format == "0.0%"
+    ov = wb[SHEET_OVERVIEW]
+    assert find_value(ov, "Round sang Bước 2").value == "Round 2"
+    assert find_value(ov, "Tỉ lệ Đạt Round 1").value == pytest.approx(7 / 9)
+    assert find_value(ov, "Tỉ lệ Đạt Round 2").value == pytest.approx(8 / 9)
+    assert find_value(ov, "Rules Round 2").value == "6 tương đương, 0 bỏ qua"
+
+
+def test_overview_labels_round1_figures_and_counts_human_checks_of_the_set_round(populated, tmp_path):
+    from tts_stt_tool.store.db import ScoreUpdate
+
+    store, set_id, settings = populated
+    failed = store.get_items(set_id, ItemStatus.AUDIO_FAILED)
+    # round 2 (the set's default) passes the first failed row: only the second is left to check
+    store.update_scores([ScoreUpdate(failed[0]["id"], "sai rồi", None,
+                                     compare(failed[0]["text_tts"], failed[0]["text_tts"]), ItemStatus.PASSED)])
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
+    ov = wb[SHEET_OVERVIEW]
+    assert find_value(ov, "Tỉ lệ audio bị loại (Round 1)").value is not None
+    assert find_value(ov, "Human check (Bước 1, Round 2)").value == "0 Đúng / 0 Sai / 1 chưa chấm"
