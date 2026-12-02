@@ -131,7 +131,7 @@ def test_human_check_column_and_overview(populated, tmp_path):
     failed = [i for i in store.get_items(set_id) if i["status"] == ItemStatus.AUDIO_FAILED.value]
     assert store.set_item_human_check(failed[0]["id"], "Đúng")
     wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
-    assert DETAIL_HEADERS[-2:] == ["Trạng thái", "Human check"]
+    assert DETAIL_HEADERS[-2:] == ["Trạng thái Round 2", "Human check"]
     ws = wb[SHEET_FAILED]
     assert [r[-1].value for r in ws.iter_rows(min_row=2)] == ["Đúng", None]
     assert [r[-2].value for r in ws.iter_rows(min_row=2)] == ["Audio không đạt"] * 2
@@ -145,3 +145,26 @@ def test_human_check_summary():
             {"status": "Sai", "human_check": None}, {"status": "Đúng", "human_check": None}]
     assert human_check_summary(rows, ("Sai",)) == "1 Đúng / 1 Sai / 1 chưa chấm"
     assert human_check_summary([], ("Sai",)) == "0 Đúng / 0 Sai / 0 chưa chấm"
+
+
+def test_block1_report_has_round2_columns_and_overview(populated, tmp_path):
+    from tts_stt_tool.store.db import ScoreUpdate
+
+    store, set_id, settings = populated
+    failed = store.get_items(set_id, ItemStatus.AUDIO_FAILED)[0]
+    store.update_scores([ScoreUpdate(failed["id"], "sai rồi", None,
+                                     compare(failed["text_tts"], failed["text_tts"]), ItemStatus.PASSED)])
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
+    verify = wb[SHEET_VERIFY]
+    headers = [c.value for c in verify[1]]
+    assert headers[-5:] == ["Số lần sinh", "Trạng thái Round 1", "MER Round 2", "Trạng thái Round 2", "Human check"]
+    row = next(r for r in verify.iter_rows(min_row=2, values_only=True) if r[1] == failed["tc_id"])
+    assert row[headers.index("Trạng thái Round 1")] == "Audio không đạt"
+    assert row[headers.index("Trạng thái Round 2")] == "Đạt"
+    assert row[headers.index("MER Round 2")] == 0
+    assert verify.cell(row=2, column=headers.index("MER Round 2") + 1).number_format == "0.0%"
+    ov = wb[SHEET_OVERVIEW]
+    assert find_value(ov, "Round sang Bước 2").value == "Round 2"
+    assert find_value(ov, "Tỉ lệ Đạt Round 1").value == pytest.approx(7 / 9)
+    assert find_value(ov, "Tỉ lệ Đạt Round 2").value == pytest.approx(8 / 9)
+    assert find_value(ov, "Rules Round 2").value == "6 tương đương, 0 bỏ qua"

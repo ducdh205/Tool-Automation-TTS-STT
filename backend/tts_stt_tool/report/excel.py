@@ -12,6 +12,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from tts_stt_tool.compare.rules import load_rules
 from tts_stt_tool.tts.regions import voices_label
 from tts_stt_tool.config import Settings
 from tts_stt_tool.report.device_label import device_name, platform_label
@@ -34,8 +35,10 @@ SHEET_OP_ERRORS = "Lỗi thao tác"
 
 DETAIL_HEADERS = [
     "Sheet", "TC_ID", "Lượt", "Cụm tính năng", "Ưu tiên", "Câu gốc", "Câu đọc",
-    "Text STT tham chiếu", "MER", "CER", "Từ sai", "Số lần sinh", "Trạng thái", "Human check",
+    "Text STT tham chiếu", "MER", "CER", "Từ sai", "Số lần sinh", "Trạng thái Round 1", "MER Round 2",
+    "Trạng thái Round 2", "Human check",
 ]
+_DETAIL_PCT = ("MER", "CER", "MER Round 2")
 APP_HEADERS = [
     "Sheet", "TC_ID", "Lượt", "Cụm tính năng", "Ưu tiên", "Câu gốc", "Câu đọc",
     "Text app", "MER", "CER", "Từ sai", "Kết quả", "Human check",
@@ -50,7 +53,8 @@ BOLD = Font(bold=True)
 PCT = "0.0%"
 _VERIFIED = (ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value, ItemStatus.NEEDS_REVIEW.value)
 _WIDTHS = {"Câu gốc": 45, "Câu đọc": 45, "Text STT tham chiếu": 45, "Từ sai": 30, "Lỗi": 50,
-           "Lý do": 25, "Sheet": 30, "Trạng thái": 16, "Cụm tính năng": 18, "Human check": 14}
+           "Lý do": 25, "Sheet": 30, "Trạng thái": 16, "Cụm tính năng": 18, "Human check": 14,
+           "Trạng thái Round 1": 18, "Trạng thái Round 2": 18}
 
 
 def format_ops(ops: list[dict[str, Any]]) -> str:
@@ -69,7 +73,7 @@ def _detail_row(i: dict[str, Any]) -> list[Any]:
     return [
         i["sheet"], i["tc_id"], i["turn"], i["feature"], i["priority"], i["text_raw"], i["text_tts"],
         i["ref_text"], i["wer"], i["cer"], format_ops(i["ops"]), i["attempts"], i["status"],
-        i.get("human_check"),
+        i.get("r2_wer"), i.get("r2_status"), i.get("human_check"),
     ]
 
 
@@ -79,6 +83,12 @@ def human_check_summary(rows: list[dict[str, Any]], statuses: tuple[str, ...]) -
     ok = sum(1 for r in checkable if r.get("human_check") == "Đúng")
     bad = sum(1 for r in checkable if r.get("human_check") == "Sai")
     return f"{ok} Đúng / {bad} Sai / {len(checkable) - ok - bad} chưa chấm"
+
+
+def pass_ratio(statuses: list[str | None]) -> float:
+    """Đạt share of the rows a round scored (0 before anything was scored)."""
+    scored = [s for s in statuses if s in _VERIFIED]
+    return sum(s == ItemStatus.PASSED.value for s in scored) / len(scored) if scored else 0.0
 
 
 def reject_ratio(summary: dict[str, int]) -> float:
@@ -130,6 +140,13 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
         ("CER trung bình", avg("cer"), PCT),
         ("Tỉ lệ audio bị loại", ratio, PCT),
         ("Human check (Bước 1)", human_check_summary(items, HUMAN_CHECK_ITEM_STATUSES), None),
+    ]
+    rules = load_rules(settings.data_dir)
+    pairs += [
+        ("Round sang Bước 2", f"Round {s.get('step2_round', 2)}", None),
+        ("Tỉ lệ Đạt Round 1", pass_ratio([i["status"] for i in items]), PCT),
+        ("Tỉ lệ Đạt Round 2", pass_ratio([i.get("r2_status") for i in items]), PCT),
+        ("Rules Round 2", f"{len(rules.equivalents)} tương đương, {len(rules.ignore)} bỏ qua", None),
     ]
     row = 3
     for label, value, fmt in pairs:
@@ -245,11 +262,11 @@ def build_block1_report(
     wb.active.title = SHEET_OVERVIEW
 
     active = [i for i in items if i["status"] != ItemStatus.SKIPPED.value]
-    _table(wb.create_sheet(SHEET_VERIFY), DETAIL_HEADERS, [_detail_row(i) for i in active], ("MER", "CER"))
+    _table(wb.create_sheet(SHEET_VERIFY), DETAIL_HEADERS, [_detail_row(i) for i in active], _DETAIL_PCT)
     failed = [i for i in items if i["status"] == ItemStatus.AUDIO_FAILED.value]
-    _table(wb.create_sheet(SHEET_FAILED), DETAIL_HEADERS, [_detail_row(i) for i in failed], ("MER", "CER"))
+    _table(wb.create_sheet(SHEET_FAILED), DETAIL_HEADERS, [_detail_row(i) for i in failed], _DETAIL_PCT)
     review = [i for i in items if i["status"] == ItemStatus.NEEDS_REVIEW.value]
-    _table(wb.create_sheet(SHEET_REVIEW), DETAIL_HEADERS, [_detail_row(i) for i in review], ("MER", "CER"))
+    _table(wb.create_sheet(SHEET_REVIEW), DETAIL_HEADERS, [_detail_row(i) for i in review], _DETAIL_PCT)
     skipped = [i for i in items if i["status"] == ItemStatus.SKIPPED.value]
     _table(wb.create_sheet(SHEET_SKIPPED), SKIPPED_HEADERS,
            [[i["sheet"], i["tc_id"], i["turn"], i["speaker"], i["text_raw"], i["skip_reason"]] for i in skipped])
