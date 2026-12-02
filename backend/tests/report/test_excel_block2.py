@@ -73,3 +73,14 @@ def test_iphone_without_model_is_not_called_android(run, tmp_path):
     rid = store.create_app_run(set_id, "U1", None, "Vita Work (dev)", None, platform="ios")
     wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx", app_run_id=rid))
     assert wb[SHEET_OVERVIEW] and find_value(wb[SHEET_OVERVIEW], "Thiết bị").value == "U1"
+
+
+def test_block2_human_check(run, tmp_path):
+    store, set_id, run_id, settings = run
+    sai = next(r for r in store.app_results(run_id) if r["status"] == AppStatus.FAILED.value)
+    assert store.set_app_human_check(sai["id"], "Đúng")
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx", app_run_id=run_id))
+    assert APP_HEADERS[-2:] == ["Kết quả", "Human check"]
+    app = wb[SHEET_APP]
+    assert {r[1].value: r[-1].value for r in app.iter_rows(min_row=2)} == {"TC-0": None, "TC-1": None, "TC-2": "Đúng"}
+    assert find_value(wb[SHEET_OVERVIEW], "Human check (app)").value == "1 Đúng / 0 Sai / 0 chưa chấm"

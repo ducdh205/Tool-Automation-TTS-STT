@@ -15,11 +15,18 @@ from openpyxl.utils import get_column_letter
 from tts_stt_tool.tts.regions import voices_label
 from tts_stt_tool.config import Settings
 from tts_stt_tool.report.device_label import device_name, platform_label
-from tts_stt_tool.store.db import AppStatus, ItemStatus, Store
+from tts_stt_tool.store.db import (
+    HUMAN_CHECK_APP_STATUSES,
+    HUMAN_CHECK_ITEM_STATUSES,
+    AppStatus,
+    ItemStatus,
+    Store,
+)
 
 SHEET_OVERVIEW = "Tổng quan"
 SHEET_VERIFY = "Khối 1 – Verify"
 SHEET_FAILED = "Audio không đạt"
+SHEET_REVIEW = "Cần nghe lại"
 SHEET_SKIPPED = "Không áp dụng"
 SHEET_ERRORS = "Lỗi"
 SHEET_APP = "Khối 2 – App"
@@ -27,11 +34,11 @@ SHEET_OP_ERRORS = "Lỗi thao tác"
 
 DETAIL_HEADERS = [
     "Sheet", "TC_ID", "Lượt", "Cụm tính năng", "Ưu tiên", "Câu gốc", "Câu đọc",
-    "Text STT tham chiếu", "MER", "CER", "Từ sai", "Số lần sinh", "Trạng thái",
+    "Text STT tham chiếu", "MER", "CER", "Từ sai", "Số lần sinh", "Trạng thái", "Human check",
 ]
 APP_HEADERS = [
     "Sheet", "TC_ID", "Lượt", "Cụm tính năng", "Ưu tiên", "Câu gốc", "Câu đọc",
-    "Text app", "MER", "CER", "Từ sai", "Kết quả",
+    "Text app", "MER", "CER", "Từ sai", "Kết quả", "Human check",
 ]
 OP_ERROR_HEADERS = ["Sheet", "TC_ID", "Lượt", "Câu đọc", "Lỗi", "Nhật ký thao tác"]
 SKIPPED_HEADERS = ["Sheet", "TC_ID", "Lượt", "Người nói", "Câu gốc", "Lý do"]
@@ -41,9 +48,9 @@ RED_FILL = PatternFill("solid", fgColor="FFFFC7CE")
 HEADER_FILL = PatternFill("solid", fgColor="FFDDEBF7")
 BOLD = Font(bold=True)
 PCT = "0.0%"
-_VERIFIED = (ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value)
+_VERIFIED = (ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value, ItemStatus.NEEDS_REVIEW.value)
 _WIDTHS = {"Câu gốc": 45, "Câu đọc": 45, "Text STT tham chiếu": 45, "Từ sai": 30, "Lỗi": 50,
-           "Lý do": 25, "Sheet": 30, "Trạng thái": 16, "Cụm tính năng": 18}
+           "Lý do": 25, "Sheet": 30, "Trạng thái": 16, "Cụm tính năng": 18, "Human check": 14}
 
 
 def format_ops(ops: list[dict[str, Any]]) -> str:
@@ -62,12 +69,22 @@ def _detail_row(i: dict[str, Any]) -> list[Any]:
     return [
         i["sheet"], i["tc_id"], i["turn"], i["feature"], i["priority"], i["text_raw"], i["text_tts"],
         i["ref_text"], i["wer"], i["cer"], format_ops(i["ops"]), i["attempts"], i["status"],
+        i.get("human_check"),
     ]
 
 
+def human_check_summary(rows: list[dict[str, Any]], statuses: tuple[str, ...]) -> str:
+    """"x Đúng / y Sai / z chưa chấm" over the rows a person may check (status in ``statuses``)."""
+    checkable = [r for r in rows if r["status"] in statuses]
+    ok = sum(1 for r in checkable if r.get("human_check") == "Đúng")
+    bad = sum(1 for r in checkable if r.get("human_check") == "Sai")
+    return f"{ok} Đúng / {bad} Sai / {len(checkable) - ok - bad} chưa chấm"
+
+
 def reject_ratio(summary: dict[str, int]) -> float:
+    """Rejected share of the verified rows; "Cần nghe lại" counts as verified but not rejected."""
     failed = summary.get(ItemStatus.AUDIO_FAILED.value, 0)
-    verified = failed + summary.get(ItemStatus.PASSED.value, 0)
+    verified = sum(summary.get(st, 0) for st in _VERIFIED)
     return failed / verified if verified else 0.0
 
 
@@ -112,6 +129,7 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
         ("MER trung bình", avg("wer"), PCT),
         ("CER trung bình", avg("cer"), PCT),
         ("Tỉ lệ audio bị loại", ratio, PCT),
+        ("Human check (Bước 1)", human_check_summary(items, HUMAN_CHECK_ITEM_STATUSES), None),
     ]
     row = 3
     for label, value, fmt in pairs:
@@ -130,7 +148,8 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
         row += 1
 
     row += 1
-    headers = ["Theo sheet", "Số câu", "Đạt", "Audio không đạt", "Không áp dụng", "Lỗi", "Tỉ lệ loại"]
+    headers = ["Theo sheet", "Số câu", "Đạt", "Audio không đạt", "Cần nghe lại", "Không áp dụng", "Lỗi",
+               "Tỉ lệ loại"]
     for col, h in enumerate(headers, start=1):
         c = ws.cell(row=row, column=col, value=h)
         c.font = BOLD
@@ -145,13 +164,14 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
         ws.cell(row=row, column=2, value=counts["_n"])
         ws.cell(row=row, column=3, value=counts[ItemStatus.PASSED.value])
         ws.cell(row=row, column=4, value=counts[ItemStatus.AUDIO_FAILED.value])
-        ws.cell(row=row, column=5, value=counts[ItemStatus.SKIPPED.value])
-        ws.cell(row=row, column=6, value=counts[ItemStatus.ERROR.value])
-        c = ws.cell(row=row, column=7, value=reject_ratio(counts))
+        ws.cell(row=row, column=5, value=counts[ItemStatus.NEEDS_REVIEW.value])
+        ws.cell(row=row, column=6, value=counts[ItemStatus.SKIPPED.value])
+        ws.cell(row=row, column=7, value=counts[ItemStatus.ERROR.value])
+        c = ws.cell(row=row, column=8, value=reject_ratio(counts))
         c.number_format = PCT
     ws.column_dimensions["A"].width = 36
     ws.column_dimensions["B"].width = 40
-    for letter in "CDEFG":
+    for letter in "CDEFGH":
         ws.column_dimensions[letter].width = 16
 
 
@@ -182,7 +202,8 @@ def _app_overview(ws: Any, store: Store, run_id: int, results: list[dict]) -> No
     ]
     pairs += [(st.value, summary.get(st.value, 0), None) for st in AppStatus]
     pairs += [("Tỉ lệ đúng của app", app_correct_ratio(summary), PCT),
-              ("MER app trung bình", avg("wer"), PCT), ("CER app trung bình", avg("cer"), PCT)]
+              ("MER app trung bình", avg("wer"), PCT), ("CER app trung bình", avg("cer"), PCT),
+              ("Human check (app)", human_check_summary(results, HUMAN_CHECK_APP_STATUSES), None)]
     for label, value, fmt in pairs:
         row += 1
         ws.cell(row=row, column=1, value=label).font = BOLD
@@ -211,7 +232,7 @@ def _app_overview(ws: Any, store: Store, run_id: int, results: list[dict]) -> No
 
 def _app_row(r: dict[str, Any]) -> list[Any]:
     return [r["sheet"], r["tc_id"], r["turn"], r["feature"], r["priority"], r["text_raw"], r["text_tts"],
-            r["app_text"], r["wer"], r["cer"], format_ops(r["ops"]), r["status"]]
+            r["app_text"], r["wer"], r["cer"], format_ops(r["ops"]), r["status"], r.get("human_check")]
 
 
 def build_block1_report(
@@ -227,6 +248,8 @@ def build_block1_report(
     _table(wb.create_sheet(SHEET_VERIFY), DETAIL_HEADERS, [_detail_row(i) for i in active], ("MER", "CER"))
     failed = [i for i in items if i["status"] == ItemStatus.AUDIO_FAILED.value]
     _table(wb.create_sheet(SHEET_FAILED), DETAIL_HEADERS, [_detail_row(i) for i in failed], ("MER", "CER"))
+    review = [i for i in items if i["status"] == ItemStatus.NEEDS_REVIEW.value]
+    _table(wb.create_sheet(SHEET_REVIEW), DETAIL_HEADERS, [_detail_row(i) for i in review], ("MER", "CER"))
     skipped = [i for i in items if i["status"] == ItemStatus.SKIPPED.value]
     _table(wb.create_sheet(SHEET_SKIPPED), SKIPPED_HEADERS,
            [[i["sheet"], i["tc_id"], i["turn"], i["speaker"], i["text_raw"], i["skip_reason"]] for i in skipped])

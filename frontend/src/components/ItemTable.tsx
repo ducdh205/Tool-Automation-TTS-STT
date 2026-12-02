@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { api, type AppResult, type Item, type WordOp } from "../api";
+import { api, type AppResult, type HumanCheck, type Item, type WordOp } from "../api";
 import { formatPct, renderOps } from "../format";
-import { STATUS_CLASS, VERIFY_CLASS } from "../status";
+import { STATUS_CLASS, VERIFY_CLASS, canHumanCheck, humanCheckOf } from "../status";
 import { Icon } from "./Icon";
 
 const ROW_H = 34;
@@ -22,6 +22,29 @@ interface Props {
   onToggleAll?: () => void;
   /** Step 1: a ⟳ button on rows that have audio. */
   onRegenerate?: (id: number) => void;
+  /** A person's Đúng/Sai (null = clear) on a case the machine graded wrong; without it the picks are read-only. */
+  onHumanCheck?: (it: Item, value: HumanCheck | null) => void;
+}
+
+function HumanCheckPick({ it, ar, app, onHumanCheck }:
+  { it: Item; ar: AppResult | undefined; app: boolean; onHumanCheck?: Props["onHumanCheck"] }) {
+  // step 2 judges the app's result (none yet = nothing to judge); step 1 the STT check
+  if (app ? !ar || !canHumanCheck(it, ar) : !canHumanCheck(it)) return <span className="muted">—</span>;
+  const value = humanCheckOf(it, ar);
+  return (
+    <select
+      className={`human-check ${value ? STATUS_CLASS[value === "Đúng" ? "Đúng" : "Sai"] : ""}`}
+      aria-label={`Human check ${it.tc_id}`}
+      title="Nghe lại rồi chốt: câu này thực ra Đúng hay Sai"
+      value={value ?? ""}
+      disabled={!onHumanCheck}
+      onChange={(e) => onHumanCheck?.(it, (e.target.value || null) as HumanCheck | null)}
+    >
+      <option value="">—</option>
+      <option value="Đúng">Đúng</option>
+      <option value="Sai">Sai</option>
+    </select>
+  );
 }
 
 function HeadCheckbox({ checked, indeterminate, disabled, onChange }:
@@ -108,12 +131,13 @@ function PlayButton({ item }: { item: Item }) {
 function columns(app: boolean, sheet: boolean): string {
   return [
     "28px", "minmax(90px, 130px)", sheet && "minmax(90px, 150px)", "minmax(180px, 1fr)", "minmax(180px, 1.2fr)",
-    "84px", app && "92px", "128px", !app && "52px",
+    "84px", app && "92px", "128px", "92px", !app && "52px",
   ].filter(Boolean).join(" ");
 }
 
 export function ItemTable({
   items, onPatch, app, showSheet = false, selected = NONE, isSelectable = () => false, onRowSelect, onToggleAll, onRegenerate,
+  onHumanCheck,
 }: Props) {
   const selectable = items.filter(isSelectable);
   const picked = selectable.filter((it) => selected.has(it.id)).length;
@@ -154,6 +178,7 @@ export function ItemTable({
         </span>
         {app && <span className="hint" title="Kết quả verify audio ở Bước 1 (STT tham chiếu). Câu chưa verify hoặc không đạt vẫn được test trên app.">Verify</span>}
         <span>Trạng thái</span>
+        <span className="hint" title={`Người kiểm thử nghe lại câu ${verdict} rồi chốt Đúng / Sai. Ghi cạnh kết quả máy, có trong file Excel.`}>Human check</span>
         {!app && <span />}
       </div>
       <div ref={parentRef} className="table-body">
@@ -216,6 +241,7 @@ export function ItemTable({
                     </span>
                   )}
                 </span>
+                <span><HumanCheckPick it={it} ar={ar} app={!!app} onHumanCheck={onHumanCheck} /></span>
                 {!app && (
                   <span className="row-actions">
                     {onRegenerate && it.audio_path && (

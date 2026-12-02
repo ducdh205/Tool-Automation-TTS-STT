@@ -1,11 +1,14 @@
 export type OpKind = "equal" | "sub" | "del" | "ins";
 export interface WordOp { op: OpKind; ref: string | null; hyp: string | null }
 
-export type ItemStatus = "Chờ" | "Không áp dụng" | "Đã sinh audio" | "Đạt" | "Audio không đạt" | "Lỗi";
-export const STATUSES: ItemStatus[] = ["Chờ", "Không áp dụng", "Đã sinh audio", "Đạt", "Audio không đạt", "Lỗi"];
+export type ItemStatus = "Chờ" | "Không áp dụng" | "Đã sinh audio" | "Đạt" | "Audio không đạt" | "Cần nghe lại" | "Lỗi";
+export const STATUSES: ItemStatus[] = ["Chờ", "Không áp dụng", "Đã sinh audio", "Đạt", "Audio không đạt", "Cần nghe lại", "Lỗi"];
 
 /** Block 1 STT check of a row's audio; Block 2 tests every row with audio and shows this beside it. */
-export type VerifyStatus = "Đạt" | "Không đạt" | "Chưa";
+export type VerifyStatus = "Đạt" | "Không đạt" | "Cần nghe lại" | "Chưa";
+
+/** A person's verdict after listening to a case the machine graded wrong; shown beside the machine's. */
+export type HumanCheck = "Đúng" | "Sai";
 
 export interface Item {
   id: number; audio_set_id: number; sheet: string; tc_id: string; turn: string; feature: string;
@@ -13,6 +16,8 @@ export interface Item {
   text_raw: string; text_tts: string | null; skip_reason: string | null; enabled: number;
   status: ItemStatus; audio_path: string | null; attempts: number; ref_text: string | null;
   wer: number | null; cer: number | null; ops: WordOp[]; error: string | null; verify: VerifyStatus;
+  /** Only on "Audio không đạt" / "Cần nghe lại" rows; cleared when the row is verified again. */
+  human_check?: HumanCheck | null;
 }
 
 export interface AudioSet {
@@ -120,12 +125,14 @@ export interface AppResult {
   id: number; app_run_id: number; item_id: number; status: AppStatus; app_text: string | null;
   wer: number | null; cer: number | null; ops: WordOp[]; error: string | null; log: string | null;
   verify?: VerifyStatus;
+  /** Only on a "Sai" result; cleared when the case is run again. */
+  human_check?: HumanCheck | null;
   /** Earlier attempts of this case in the same run (it was run again), newest first. */
   history?: AppAttempt[];
 }
 export interface AppAttempt {
   status: AppStatus; app_text: string | null; wer: number | null; cer: number | null; error: string | null;
-  updated_at: string | null;
+  updated_at: string | null; human_check?: HumanCheck | null;
 }
 export interface UiNodeInfo { label: string; cls: string; bounds: number[]; clickable: boolean }
 
@@ -199,6 +206,12 @@ export const api = {
   items: (setId: number) => req<Item[]>("GET", `/api/audio-sets/${setId}/items`),
   patchItem: (id: number, patch: { text_tts?: string; enabled?: boolean }) =>
     req<Item>("PATCH", `/api/items/${id}`, patch),
+  /** 422 unless the row's verify failed ("Audio không đạt" / "Cần nghe lại"). */
+  humanCheckItem: (id: number, value: HumanCheck | null) =>
+    req<Item>("PATCH", `/api/items/${id}/human-check`, { value }),
+  /** 422 unless the result is "Sai". */
+  humanCheckApp: (id: number, value: HumanCheck | null) =>
+    req<AppResult>("PATCH", `/api/app-results/${id}/human-check`, { value }),
   generate: (setId: number, itemIds: number[] | null) =>
     req<{ job_id: string }>("POST", `/api/audio-sets/${setId}/generate`, { item_ids: itemIds }),
   verify: (setId: number, itemIds: number[] | null) =>

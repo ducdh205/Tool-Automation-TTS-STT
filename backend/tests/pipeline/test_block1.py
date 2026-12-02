@@ -121,16 +121,17 @@ async def test_generate_selected_only(env):
 
 async def test_verify_pass_and_fail_does_not_regenerate(env):
     store, settings, cache = env
-    set_id = make_set(store, ["câu a", "câu c"])
+    long_c = "câu c dài hơn ba chữ"  # a short sentence would be "Cần nghe lại", not rejected
+    set_id = make_set(store, ["câu a", long_c])
     tts = FakeTts()
     await generate(store, set_id, tts, cache, settings)
     calls_before = len(tts.calls)
-    events = await verify(store, set_id, ScriptedStt({"câu a": ["câu a"], "câu c": ["sai"]}, tts), settings)
+    events = await verify(store, set_id, ScriptedStt({"câu a": ["câu a"], long_c: ["sai"]}, tts), settings)
     assert len(tts.calls) == calls_before
     items = by_text(store, set_id)
     assert items["câu a"]["status"] == ItemStatus.PASSED.value
-    assert items["câu c"]["status"] == ItemStatus.AUDIO_FAILED.value
-    assert items["câu c"]["attempts"] == 1 and items["câu c"]["wer"] > 0 and items["câu c"]["ref_text"] == "sai"
+    assert items[long_c]["status"] == ItemStatus.AUDIO_FAILED.value
+    assert items[long_c]["attempts"] == 1 and items[long_c]["wer"] > 0 and items[long_c]["ref_text"] == "sai"
     assert events[-1].kind == "done"
 
 
@@ -153,17 +154,18 @@ async def test_verify_all_only_generated_selected_reverifies(env):
 
 async def test_regenerate_uses_next_attempt_and_clears_verify(env):
     store, settings, cache = env
-    set_id = make_set(store, ["câu c"])
+    long_c = "câu c dài hơn ba chữ"  # a short miss is "Cần nghe lại", which regenerate leaves alone
+    set_id = make_set(store, [long_c])
     tts = FakeTts()
     await generate(store, set_id, tts, cache, settings)
-    await verify(store, set_id, ScriptedStt({"câu c": ["sai"]}, tts), settings)
+    await verify(store, set_id, ScriptedStt({long_c: ["sai"]}, tts), settings)
     await generate(store, set_id, tts, cache, settings, regenerate=True)
-    assert tts.calls[-1] == ("câu c", 1)
+    assert tts.calls[-1] == (long_c, 1)
     it = store.get_items(set_id)[0]
     assert it["status"] == ItemStatus.GENERATED.value and it["attempts"] == 2
     assert it["ref_text"] is None and it["wer"] is None
     await generate(store, set_id, tts, cache, settings, regenerate=True)  # nothing failed now
-    assert tts.calls[-1] == ("câu c", 1)
+    assert tts.calls[-1] == (long_c, 1)
 
 
 async def test_verify_selected_without_audio_is_untouched(env):
@@ -518,3 +520,16 @@ async def test_no_default_vbee_voice_stops_with_a_message(env):
     assert events[-1].kind == "error"
     assert events[-1].message == "Không lấy được giọng mặc định của Vbee — hãy chọn giọng miền Bắc"
     assert store.summary(set_id) == {ItemStatus.PENDING.value: 3}
+
+
+async def test_verify_short_sentence_miss_needs_review(env):
+    store, settings, cache = env
+    set_id = make_set(store, ["tắt sync", "bật ion nhé", "mở cửa sổ bên trái"])
+    tts = FakeTts()
+    await generate(store, set_id, tts, cache, settings)
+    script = {"tắt sync": ["tắt xinh"], "bật ion nhé": [""], "mở cửa sổ bên trái": ["mở cửa sổ bên phải"]}
+    await verify(store, set_id, ScriptedStt(script, tts), settings)
+    items = by_text(store, set_id)
+    assert items["tắt sync"]["status"] == ItemStatus.NEEDS_REVIEW.value  # short: STT lacks context
+    assert items["bật ion nhé"]["status"] == ItemStatus.AUDIO_FAILED.value  # heard nothing: still a reject
+    assert items["mở cửa sổ bên trái"]["status"] == ItemStatus.AUDIO_FAILED.value  # long sentence

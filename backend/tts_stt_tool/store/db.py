@@ -24,6 +24,7 @@ class ItemStatus(StrEnum):
     GENERATED = "Đã sinh audio"
     PASSED = "Đạt"
     AUDIO_FAILED = "Audio không đạt"
+    NEEDS_REVIEW = "Cần nghe lại"  # short sentence STT missed: a person listens and decides
     ERROR = "Lỗi"
 
 
@@ -32,6 +33,7 @@ class VerifyStatus(StrEnum):
 
     PASSED = "Đạt"
     FAILED = "Không đạt"
+    NEEDS_REVIEW = "Cần nghe lại"
     NOT_YET = "Chưa"
 
 
@@ -40,6 +42,8 @@ def verify_status(item_status: str | None) -> str:
         return VerifyStatus.PASSED.value
     if item_status == ItemStatus.AUDIO_FAILED.value:
         return VerifyStatus.FAILED.value
+    if item_status == ItemStatus.NEEDS_REVIEW.value:
+        return VerifyStatus.NEEDS_REVIEW.value
     return VerifyStatus.NOT_YET.value
 
 
@@ -74,7 +78,8 @@ CREATE TABLE IF NOT EXISTS items (
     audio_path TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     ref_text TEXT, wer REAL, cer REAL, ops_json TEXT, error TEXT,
     updated_at TEXT,
-    form_json TEXT
+    form_json TEXT,
+    human_check TEXT  -- a person's "Đúng"/"Sai" on a row the STT check failed; cleared when that result changes
 );
 CREATE INDEX IF NOT EXISTS ix_items_set ON items(audio_set_id, id);
 CREATE TABLE IF NOT EXISTS app_runs (
@@ -93,7 +98,8 @@ CREATE TABLE IF NOT EXISTS app_results (
     status TEXT NOT NULL,
     app_text TEXT, wer REAL, cer REAL, ops_json TEXT, error TEXT, log TEXT,
     updated_at TEXT,
-    text_tts_snap TEXT, audio_snap TEXT, screenshot_path TEXT
+    text_tts_snap TEXT, audio_snap TEXT, screenshot_path TEXT,
+    human_check TEXT  -- a person's "Đúng"/"Sai" on a "Sai" result; cleared when the result changes
 );
 CREATE INDEX IF NOT EXISTS ix_app_results_run ON app_results(app_run_id, id);
 CREATE TABLE IF NOT EXISTS app_attempts (
@@ -101,13 +107,19 @@ CREATE TABLE IF NOT EXISTS app_attempts (
     app_result_id INTEGER NOT NULL REFERENCES app_results(id) ON DELETE CASCADE,
     status TEXT NOT NULL,
     app_text TEXT, wer REAL, cer REAL, ops_json TEXT, error TEXT, log TEXT, screenshot_path TEXT,
-    text_tts_snap TEXT, audio_snap TEXT, updated_at TEXT
+    text_tts_snap TEXT, audio_snap TEXT, updated_at TEXT, human_check TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_app_attempts_result ON app_attempts(app_result_id, id);
 """
 
 # what a finished result keeps when it is run again (``rerun_app_results``)
-_ATTEMPT_COLS = "status, app_text, wer, cer, ops_json, error, log, screenshot_path, text_tts_snap, audio_snap, updated_at"
+_ATTEMPT_COLS = ("status, app_text, wer, cer, ops_json, error, log, screenshot_path, text_tts_snap, audio_snap,"
+                 " updated_at, human_check")
+
+# a person may confirm or overturn a verdict only where the machine said the case failed
+HUMAN_CHECK_VALUES = ("Đúng", "Sai")
+HUMAN_CHECK_ITEM_STATUSES = (ItemStatus.AUDIO_FAILED.value, ItemStatus.NEEDS_REVIEW.value)
+HUMAN_CHECK_APP_STATUSES = (AppStatus.FAILED.value,)
 
 _RESULT_SELECT = (
     # text/audio as they were when the run was created: later edits must not change what was tested
@@ -120,11 +132,11 @@ _RESULT_SELECT = (
 _ITEM_COLUMNS = (
     "id", "audio_set_id", "sheet", "tc_id", "turn", "feature", "priority", "region", "speaker", "expected",
     "source_row", "text_raw", "text_tts", "skip_reason", "enabled", "status", "audio_path", "attempts",
-    "ref_text", "wer", "cer", "ops_json", "error", "updated_at", "form_json",
+    "ref_text", "wer", "cer", "ops_json", "error", "updated_at", "form_json", "human_check",
 )
 
 _RESET_SQL = (
-    "audio_path=NULL, attempts=0, ref_text=NULL, wer=NULL, cer=NULL, ops_json=NULL, error=NULL"
+    "audio_path=NULL, attempts=0, ref_text=NULL, wer=NULL, cer=NULL, ops_json=NULL, error=NULL, human_check=NULL"
 )
 
 
@@ -154,8 +166,9 @@ class Store:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
             # databases created before these columns
-            for table, added in (("app_results", ("text_tts_snap", "audio_snap", "screenshot_path")),
-                                 ("items", ("form_json",)),
+            for table, added in (("app_results", ("text_tts_snap", "audio_snap", "screenshot_path", "human_check")),
+                                 ("items", ("form_json", "human_check")),
+                                 ("app_attempts", ("human_check",)),
                                  ("audio_sets", ("voice_trung", "voice_nam", "voice_names", "tts_provider"))):
                 cols = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
                 for col in added:
@@ -425,7 +438,7 @@ class Store:
         with self._conn() as c:
             cur = c.execute(
                 "UPDATE items SET audio_path=?, attempts=?, status=?, error=NULL, ref_text=NULL, wer=NULL, cer=NULL,"
-                " ops_json=NULL, updated_at=? WHERE id=?" + where,
+                " ops_json=NULL, human_check=NULL, updated_at=? WHERE id=?" + where,
                 (audio_path, attempts, ItemStatus.GENERATED.value, _now(), item_id, *args),
             )
             return cur.rowcount > 0
@@ -436,8 +449,8 @@ class Store:
         where, args = self._guard(text_tts)
         with self._conn() as c:
             cur = c.execute(
-                "UPDATE items SET ref_text=?, wer=?, cer=?, ops_json=?, status=?, error=NULL, updated_at=?"
-                " WHERE id=?" + where,
+                "UPDATE items SET ref_text=?, wer=?, cer=?, ops_json=?, status=?, error=NULL, human_check=NULL,"
+                " updated_at=? WHERE id=?" + where,
                 (ref_text, result.wer, result.cer, json.dumps(result.ops_as_dicts(), ensure_ascii=False),
                  status.value, _now(), item_id, *args),
             )
@@ -447,10 +460,28 @@ class Store:
         where, args = self._guard(text_tts)
         with self._conn() as c:
             cur = c.execute(
-                "UPDATE items SET status=?, error=?, updated_at=? WHERE id=?" + where,
+                "UPDATE items SET status=?, error=?, human_check=NULL, updated_at=? WHERE id=?" + where,
                 (ItemStatus.ERROR.value, msg, _now(), item_id, *args),
             )
             return cur.rowcount > 0
+
+    def set_item_human_check(self, item_id: int, value: str | None) -> bool:
+        """A person's verdict on a row the STT check failed; False when the row is missing or did not fail."""
+        marks = ",".join("?" * len(HUMAN_CHECK_ITEM_STATUSES))
+        with self._conn() as c:
+            return c.execute(
+                f"UPDATE items SET human_check=? WHERE id=? AND status IN ({marks})",
+                (value, item_id, *HUMAN_CHECK_ITEM_STATUSES),
+            ).rowcount > 0
+
+    def set_app_human_check(self, result_id: int, value: str | None) -> bool:
+        """A person's verdict on a "Sai" app result; False when the result is missing or not "Sai"."""
+        marks = ",".join("?" * len(HUMAN_CHECK_APP_STATUSES))
+        with self._conn() as c:
+            return c.execute(
+                f"UPDATE app_results SET human_check=? WHERE id=? AND status IN ({marks})",
+                (value, result_id, *HUMAN_CHECK_APP_STATUSES),
+            ).rowcount > 0
 
     # -- block 2 (app runs) ------------------------------------------------
     def create_app_run(
@@ -511,8 +542,9 @@ class Store:
             ).fetchall()
             for r in rows:
                 ok = bool(normalize(r["app_text"] or "")) and r["wer"] <= wer_threshold
-                c.execute("UPDATE app_results SET status=? WHERE id=?",
-                          ((AppStatus.PASSED if ok else AppStatus.FAILED).value, r["id"]))
+                # a human check only stands on a "Sai" result
+                c.execute("UPDATE app_results SET status=?, human_check=CASE WHEN ? THEN NULL ELSE human_check END"
+                          " WHERE id=?", ((AppStatus.PASSED if ok else AppStatus.FAILED).value, ok, r["id"]))
             return True
 
     def rerun_app_results(self, run_id: int, item_ids: list[int]) -> int:
@@ -540,7 +572,7 @@ class Store:
             )
             reset = c.execute(
                 "UPDATE app_results SET status=?, app_text=NULL, wer=NULL, cer=NULL, ops_json=NULL, error=NULL,"
-                " log=NULL, screenshot_path=NULL, updated_at=?,"
+                " log=NULL, screenshot_path=NULL, human_check=NULL, updated_at=?,"
                 " text_tts_snap=(SELECT text_tts FROM items WHERE items.id=app_results.item_id),"
                 " audio_snap=(SELECT audio_path FROM items WHERE items.id=app_results.item_id)"
                 f" WHERE app_run_id=? AND item_id IN ({playable})",
@@ -592,7 +624,7 @@ class Store:
         with self._conn() as c:
             c.execute(
                 "UPDATE app_results SET status=?, app_text=?, wer=?, cer=?, ops_json=?, error=?, log=?,"
-                " screenshot_path=?, updated_at=? WHERE id=?",
+                " screenshot_path=?, human_check=NULL, updated_at=? WHERE id=?",
                 (status.value, app_text, result.wer if result else None, result.cer if result else None,
                  json.dumps(result.ops_as_dicts(), ensure_ascii=False) if result else None,
                  error, log, screenshot_path, _now(), result_id),

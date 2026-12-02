@@ -27,9 +27,9 @@ from tts_stt_tool.report.layout import DEFAULT_SHEET
 from tts_stt_tool.store.db import AppStatus, Store
 
 OVERVIEW_SHEET = "Tổng hợp phiên"
-RESULT_HEADERS = ["Text app nghe được", "Kết quả", "Ghi chú", "Ảnh màn hình"]
-_RESULT_WIDTHS = (40, 14, 50, 34)
-_RESULT_WRAP = (True, False, True, True)
+RESULT_HEADERS = ["Text app nghe được", "Kết quả", "Human check", "Ghi chú", "Ảnh màn hình"]
+_RESULT_WIDTHS = (40, 14, 14, 50, 34)
+_RESULT_WRAP = (True, False, False, True, True)
 HISTORY_HEADER = "Các lần chạy trước"
 _HISTORY_WIDTH = 60
 HISTORY_SHEET = "Lịch sử chạy lại"
@@ -143,10 +143,12 @@ def _write_screenshot(ws: Any, row: int, col: int, result: dict[str, Any]) -> No
 
 
 def _write_results(ws: Any, row: int, first_col: int, result: dict[str, Any], history: bool) -> None:
-    for i, value in enumerate(result_values(result)):
+    text, verdict, note = result_values(result)
+    # the person's Đúng/Sai sits right after the machine's verdict
+    for i, value in enumerate((text, verdict, result.get("human_check"), note)):
         c = ws.cell(row=row, column=first_col + i, value=value or None)
         c.alignment = Alignment(vertical="top", wrap_text=_RESULT_WRAP[i])
-    _write_screenshot(ws, row, first_col + 3, result)
+    _write_screenshot(ws, row, first_col + 4, result)
     if history:
         c = ws.cell(row=row, column=first_col + len(RESULT_HEADERS), value=history_text(result) or None)
         c.alignment = Alignment(vertical="top", wrap_text=True)

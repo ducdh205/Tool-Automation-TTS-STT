@@ -1,7 +1,11 @@
 {
-  "_comment": "Từ tương đương: khóa (chữ thường) được thay bằng giá trị trước khi so sánh. Thêm luật khi gặp dữ liệu thật.",
+  "_comment": "Từ tương đương: khóa (chữ thường) được thay bằng giá trị trước khi so sánh. Thêm luật khi gặp dữ liệu thật. Từ đệm nha/nhá/nhe/nhen gộp về nhé: STT hay nghe lệch giữa chúng mà audio vẫn đúng.",
   "equivalents": {
     "sđt": "số điện thoại",
-    "đt": "điện thoại"
+    "đt": "điện thoại",
+    "nha": "nhé",
+    "nhá": "nhé",
+    "nhe": "nhé",
+    "nhen": "nhé"
   }
 }

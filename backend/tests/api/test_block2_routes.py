@@ -519,3 +519,23 @@ def test_app_report_name_says_which_phone(ctx):
     assert r.status_code == 200, r.text
     assert f"_Phien{run_id}_Android_SER.xlsx" in r.headers["content-disposition"]
     assert c.get(f"/api/audio-sets/{set_id}/app-runs").json()[0]["platform"] == "android"
+
+
+def test_app_result_human_check(ctx):
+    c, app, fake, tmp_path = ctx
+    set_id, run_id = finished_run(c, tmp_path)
+    rows = c.get(f"/api/app-runs/{run_id}/results").json()
+    sai, other = rows[0], rows[1]
+    with sqlite3.connect(tmp_path / "tool.db") as db:
+        db.execute("UPDATE app_results SET status='Lỗi thao tác' WHERE id=?", (other["id"],))
+
+    r = c.patch(f"/api/app-results/{sai['id']}/human-check", json={"value": "Đúng"})
+    assert r.status_code == 200, r.text
+    assert r.json()["human_check"] == "Đúng" and r.json()["status"] == "Sai"
+    got = {x["id"]: x.get("human_check") for x in c.get(f"/api/app-runs/{run_id}/results").json()}
+    assert got[sai["id"]] == "Đúng"
+
+    r = c.patch(f"/api/app-results/{other['id']}/human-check", json={"value": "Đúng"})
+    assert r.status_code == 422
+    assert c.patch(f"/api/app-results/{sai['id']}/human-check", json={"value": "đúng"}).status_code == 422
+    assert c.patch("/api/app-results/9999/human-check", json={"value": "Đúng"}).status_code == 404

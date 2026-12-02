@@ -25,7 +25,8 @@ _REAL_COLS = ("wer", "cer")
 _JSON_LIST_COLS = ("ops_json", "form_json")
 _INT64 = 2**63
 # Rows in these states claim to have a WAV: without one they are not what they say.
-_NEEDS_AUDIO = (ItemStatus.GENERATED.value, ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value)
+_NEEDS_AUDIO = (ItemStatus.GENERATED.value, ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value,
+                ItemStatus.NEEDS_REVIEW.value)
 
 
 class PackError(ValueError):

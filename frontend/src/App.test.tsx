@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
-import { api, type Settings } from "./api";
+import { api, type Item, type Settings } from "./api";
 
 vi.mock("./ws", () => ({ connectEvents: () => () => {} }));
 
@@ -209,4 +209,38 @@ it("exports a set from the sidebar", async () => {
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Xuất bộ Bộ B" }));
   await waitFor(() => expect(exp).toHaveBeenCalledWith(2));
+});
+
+it("saves a human check and filters the wrong rows nobody checked yet", async () => {
+  const mkSet = { id: 2, name: "Bộ B", source_file: "f.xlsx", sheets: ["S1"], voice: null, created_at: "",
+    summary: { "Audio không đạt": 2, "Đạt": 1 } };
+  const row = (i: number, status: Item["status"]): Item => ({
+    id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
+    speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
+    enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 1, cer: 1, ops: [], error: null,
+    verify: "Chưa", human_check: null,
+  });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  vi.spyOn(api, "items").mockResolvedValue([row(1, "Audio không đạt"), row(2, "Audio không đạt"), row(3, "Đạt")]);
+  const check = vi.spyOn(api, "humanCheckItem").mockResolvedValue({ ...row(1, "Audio không đạt"), human_check: "Đúng" });
+
+  // jsdom has no layout: give the table's scroll box a size so the virtualized rows render
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1200, height: 600 } as DOMRect);
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Human check TC-1"), { target: { value: "Đúng" } });
+  await waitFor(() => expect(check).toHaveBeenCalledWith(1, "Đúng"));
+
+  fireEvent.click(await screen.findByRole("button", { name: /Chưa human check/ }));
+  await waitFor(() => expect(screen.queryByText("TC-1")).toBeNull());
+  expect(screen.getByText("TC-2")).toBeTruthy();
+  expect(screen.queryByText("TC-3")).toBeNull();
 });

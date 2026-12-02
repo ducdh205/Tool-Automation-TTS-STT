@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, ApiError, STATUSES, type AppProfile, type AppResult, type AppRun, type AudioSet, type Health,
-  type Item, type Job, type ProgressEvent, type Settings, type SttProvider, type TtsProvider,
+  type HumanCheck, type Item, type Job, type ProgressEvent, type Settings, type SttProvider, type TtsProvider,
 } from "./api";
 import { formatPct } from "./format";
-import { APP_STATUSES, passRate } from "./status";
+import { APP_STATUSES, HUMAN_PENDING, canHumanCheck, humanCheckOf, passRate, withHumanCheck } from "./status";
 import { classifyEvent } from "./events";
 import { AppRunPanel } from "./components/AppRunPanel";
 import { connectEvents } from "./ws";
@@ -243,14 +243,20 @@ export default function App() {
   // Step 2 filters on the app verdict of the selected run; step 1 on the Block 1 status.
   const statusOf = useCallback((it: Item) => (appMode ? appResults.get(it.id)?.status : it.status),
     [appMode, appResults]);
+  // A wrong case (by the machine) that no person has listened to and checked yet.
+  const awaitsHumanCheck = useCallback((it: Item) => {
+    const ar = appMode ? appResults.get(it.id) : undefined;
+    if (appMode && !ar) return false;
+    return canHumanCheck(it, ar) && !humanCheckOf(it, ar);
+  }, [appMode, appResults]);
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((it) =>
       (!appMode || step2Listed(it)) &&
-      (filter === "all" || statusOf(it) === filter) &&
+      (filter === "all" || (filter === HUMAN_PENDING ? awaitsHumanCheck(it) : statusOf(it) === filter)) &&
       (!q || it.text_raw.toLowerCase().includes(q) || it.tc_id.toLowerCase().includes(q) ||
         (it.text_tts ?? "").toLowerCase().includes(q)));
-  }, [items, filter, search, appMode, statusOf]);
+  }, [items, filter, search, appMode, statusOf, awaitsHumanCheck]);
   const selection = appMode ? sel2 : sel1;
   const setSelection = appMode ? setSel2 : setSel1;
   const isSelectable = appMode ? step2Selectable : step1Selectable;
@@ -314,6 +320,23 @@ export default function App() {
     try {
       const updated = await api.patchItem(id, p);
       setItems((prev) => prev.map((x) => (x.id === id ? updated : x)));
+    } catch (e) {
+      notify((e as Error).message, "error");
+    }
+  };
+
+  /** Step 2 checks the shown run's result for the row, step 1 the row's own verify verdict. */
+  const humanCheck = async (it: Item, value: HumanCheck | null) => {
+    try {
+      const ar = appMode ? appResults.get(it.id) : undefined;
+      if (ar) {
+        const updated = await api.humanCheckApp(ar.id, value);
+        // switching phone/run while the request ran must not paint this run's result on the other one
+        setAppResults((prev) => withHumanCheck(prev, updated, appRunRef.current));
+      } else {
+        const updated = await api.humanCheckItem(it.id, value);
+        setItems((prev) => prev.map((x) => (x.id === it.id ? updated : x)));
+      }
     } catch (e) {
       notify((e as Error).message, "error");
     }
@@ -429,13 +452,17 @@ export default function App() {
   const listedItems = items.filter(step2Listed);
   const readyCount = items.filter(step2Selectable).length;
   const summary = appMode ? countBy(listedItems, (it) => appResults.get(it.id)?.status) : countBy(items, (it) => it.status);
+  summary[HUMAN_PENDING] = (appMode ? listedItems : items).filter(awaitsHumanCheck).length;
   const total = appMode ? listedItems.length : items.length;
 
   // Headline numbers next to the title: what the user checks after every run.
   let kpis = null;
   if (current && !appMode) {
-    const passRatio = passRate(summary["Đạt"] ?? 0, summary["Audio không đạt"] ?? 0);
-    const rejectRatio = passRatio === null ? null : 1 - passRatio;
+    // "Cần nghe lại" counts as checked but neither passed nor rejected.
+    const review = summary["Cần nghe lại"] ?? 0;
+    const failed = summary["Audio không đạt"] ?? 0;
+    const passRatio = passRate(summary["Đạt"] ?? 0, failed + review);
+    const rejectRatio = passRatio === null ? null : failed / ((summary["Đạt"] ?? 0) + failed + review);
     const tooMany = rejectRatio !== null && rejectRatio > (settings?.reject_warn_ratio ?? 0.1);
     kpis = (
       <>
@@ -444,6 +471,11 @@ export default function App() {
         <span className={`kpi ${tooMany ? "bad" : ""}`} title={tooMany ? "Tỉ lệ loại vượt ngưỡng cảnh báo" : undefined}>
           <b>{formatPct(rejectRatio)}</b> Loại
         </span>
+        {review > 0 && (
+          <span className="kpi warn" title="Câu ngắn (≤ 3 chữ) STT nghe sai: nghe lại audio để quyết định">
+            <b>{review}</b> Cần nghe lại
+          </span>
+        )}
       </>
     );
   } else if (current && currentRun) {
@@ -504,7 +536,7 @@ export default function App() {
           jobs={jobs}
           blocked={appMode ? block2Blocked : block1Blocked}
           regenBlocked={regenBlocked}
-          statuses={appMode ? APP_STATUSES : STATUSES}
+          statuses={[...(appMode ? APP_STATUSES : STATUSES), HUMAN_PENDING]}
           summary={summary}
           total={total}
           filter={filter}
@@ -555,6 +587,7 @@ export default function App() {
           <ItemTable
             items={visible}
             onPatch={patch}
+            onHumanCheck={humanCheck}
             app={appMode ? appResults : undefined}
             showSheet={(current?.sheets.length ?? 0) > 1}
             selected={selection.ids}

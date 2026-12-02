@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ItemTable } from "./ItemTable";
-import type { Item } from "../api";
+import type { AppResult, Item } from "../api";
 
 function makeItem(i: number, over: Partial<Item> = {}): Item {
   return {
@@ -122,7 +122,7 @@ describe("app mode (block 2)", () => {
     expect(screen.getByText("Text app")).toBeTruthy();
     expect(container.querySelector(".op-sub")?.textContent).toBe("sửa");
     expect(screen.getByText("50%")).toBeTruthy();
-    expect(screen.getByText("Sai")).toBeTruthy();
+    expect(screen.getByText("Sai", { selector: ".badge" })).toBeTruthy();
   });
   it("counts the attempts of a case run again and lists them in the tooltip", () => {
     const item = makeItem(0, { status: "Đạt" });
@@ -142,7 +142,7 @@ describe("app mode layout", () => {
     const { container } = render(<ItemTable items={[makeItem(0, { status: "Đạt" })]} onPatch={() => {}} app={new Map()} />);
     expect(container.querySelector(".table")?.classList.contains("app")).toBe(true);
     expect(container.querySelector(".row-actions")).toBeNull();
-    expect(container.querySelector(".row.head")?.children.length).toBe(7); // + Verify, no actions
+    expect(container.querySelector(".row.head")?.children.length).toBe(8); // + Verify + Human check, no actions
   });
 });
 
@@ -154,7 +154,7 @@ describe("compact columns", () => {
     expect(screen.queryByText("Sheet")).toBeNull();
     rerender(<ItemTable items={[item]} onPatch={() => {}} showSheet />);
     expect(screen.getByText("Sheet")).toBeTruthy();
-    expect(container.querySelector(".row.head")?.children.length).toBe(8);
+    expect(container.querySelector(".row.head")?.children.length).toBe(9);
   });
 
   it("shows MER with the CER beside it", () => {
@@ -189,5 +189,35 @@ describe("app mode is read-only (review2 #6)", () => {
     expect(screen.getByTitle("Verify audio: Đạt").className).toContain("st-pass");
     expect(screen.getByTitle("Verify audio: Không đạt").className).toContain("st-fail");
     expect(screen.getByTitle("Verify audio: Chưa").className).toContain("st-pending");
+  });
+});
+
+describe("human check", () => {
+  it("offers a Đúng/Sai pick on rows the STT check failed", () => {
+    const onHumanCheck = vi.fn();
+    const items = [makeItem(0, { status: "Audio không đạt" }), makeItem(1, { status: "Đạt" }),
+      makeItem(2, { status: "Cần nghe lại", human_check: "Sai" })];
+    render(<ItemTable items={items} onPatch={() => {}} onHumanCheck={onHumanCheck} />);
+    expect(screen.getByText("Human check")).toBeTruthy();
+    const pick = screen.getByLabelText("Human check TC-0") as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.text)).toEqual(["—", "Đúng", "Sai"]);
+    expect(screen.queryByLabelText("Human check TC-1")).toBeNull();
+    expect((screen.getByLabelText("Human check TC-2") as HTMLSelectElement).value).toBe("Sai");
+    fireEvent.change(pick, { target: { value: "Đúng" } });
+    expect(onHumanCheck).toHaveBeenCalledWith(items[0], "Đúng");
+    fireEvent.change(screen.getByLabelText("Human check TC-2"), { target: { value: "" } });
+    expect(onHumanCheck).toHaveBeenCalledWith(items[2], null);
+  });
+
+  it("in step 2 only a Sai result can be checked", () => {
+    const items = [makeItem(0, { status: "Đạt" }), makeItem(1, { status: "Đạt" }), makeItem(2, { status: "Audio không đạt" })];
+    const res = (id: number, status: AppResult["status"]): AppResult => ({
+      id: 100 + id, app_run_id: 1, item_id: id, status, app_text: "x", wer: 1, cer: 1, ops: [], error: null, log: null,
+    });
+    const app = new Map([[1, res(1, "Sai")], [2, res(2, "Lỗi thao tác")], [3, res(3, "Đúng")]]);
+    render(<ItemTable items={items} onPatch={() => {}} app={app} onHumanCheck={() => {}} />);
+    expect(screen.getByLabelText("Human check TC-0")).toBeTruthy();
+    expect(screen.queryByLabelText("Human check TC-1")).toBeNull();
+    expect(screen.queryByLabelText("Human check TC-2")).toBeNull();
   });
 });

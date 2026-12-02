@@ -325,6 +325,35 @@ def patch_item(request: Request, item_id: int, body: ItemPatch) -> dict[str, Any
     return ctx.store.get_item(item_id)
 
 
+class HumanCheckIn(BaseModel):
+    value: Literal["Đúng", "Sai"] | None
+
+
+_HUMAN_CHECK_REFUSED = "Chỉ chấm lại được câu bị chấm sai"
+
+
+@router.patch("/items/{item_id}/human-check")
+def item_human_check(request: Request, item_id: int, body: HumanCheckIn) -> dict[str, Any]:
+    """A person's Đúng/Sai on a row the Block 1 STT check failed (shown beside it and exported)."""
+    ctx = ctx_of(request)
+    if ctx.store.get_item(item_id) is None:
+        raise HTTPException(404, "Không tìm thấy câu")
+    if not ctx.store.set_item_human_check(item_id, body.value):
+        raise HTTPException(422, _HUMAN_CHECK_REFUSED)
+    return ctx.store.get_item(item_id)
+
+
+@router.patch("/app-results/{result_id}/human-check")
+def app_result_human_check(request: Request, result_id: int, body: HumanCheckIn) -> dict[str, Any]:
+    """A person's Đúng/Sai on an app result the machine graded "Sai"."""
+    ctx = ctx_of(request)
+    if ctx.store.get_app_result(result_id) is None:
+        raise HTTPException(404, "Không tìm thấy kết quả")
+    if not ctx.store.set_app_human_check(result_id, body.value):
+        raise HTTPException(422, _HUMAN_CHECK_REFUSED)
+    return ctx.store.get_app_result(result_id)
+
+
 @router.get("/items/{item_id}/audio")
 def item_audio(request: Request, item_id: int) -> FileResponse:
     item = ctx_of(request).store.get_item(item_id)

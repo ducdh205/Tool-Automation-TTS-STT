@@ -46,21 +46,21 @@ def test_keeps_source_format(tmp_path, session):
     ws = wb[SHEET]
     assert "A1:C1" in {str(r) for r in ws.merged_cells.ranges}
     assert ws.column_dimensions["C"].width == 33
-    assert [ws[f"{c}4"].value for c in "DEFG"] == RESULT_HEADERS
+    assert [ws[f"{c}4"].value for c in "DEFGH"] == RESULT_HEADERS
     assert ws["D4"].font.bold and ws["D4"].fill.fgColor.rgb == HEADER_FILL
     assert ws["D5"].value == "bật ionizer" and ws["E5"].value == "Pass"
     assert ws["E6"].value == "Fail"
     assert ws["E7"].value.startswith("Lỗi thao tác")
     assert [[ws.cell(r, c).value for c in (1, 2, 3)] for r in (5, 6)] == [
         ["TC1", 1, "Bật ionizer"], ["TC2", 1, "Hey Vita, mở cửa sổ"]]
-    assert ws.auto_filter.ref == "A4:G8"
-    assert ws.column_dimensions["D"].width == 40 and ws.column_dimensions["F"].width == 50
+    assert ws.auto_filter.ref == "A4:H8"
+    assert ws.column_dimensions["D"].width == 40 and ws.column_dimensions["G"].width == 50
 
 
 def test_untested_rows_blank(tmp_path, session):
     ws = build(session, tmp_path)[SHEET]
     assert ws["A8"].value == "TC4"
-    assert [ws[f"{c}8"].value for c in "DEFG"] == [None, None, None, None]
+    assert [ws[f"{c}8"].value for c in "DEFGH"] == [None] * 5
 
 
 def test_overview_first(tmp_path, session):
@@ -117,9 +117,9 @@ def test_unheaded_columns_are_not_overwritten(tmp_path, session):
     wb.save(src)
     out = build(session, tmp_path)[SHEET]
     assert out["D6"].value == "ghi chú tay" and out["E7"].value == "=A7"
-    assert [out[f"{c}4"].value for c in "FGHI"] == RESULT_HEADERS
+    assert [out[f"{c}4"].value for c in "FGHIJ"] == RESULT_HEADERS
     assert out["G6"].value == "Fail"
-    assert out.auto_filter.ref == "A4:I8"
+    assert out.auto_filter.ref == "A4:J8"
 
 
 def test_only_overview_tab_selected(tmp_path, session):
@@ -168,30 +168,30 @@ def test_screenshot_embedded_for_fail_and_op_error(tmp_path, session):
     for tc in ("TC2", "TC3"):
         _real_png(session.by_tc[tc]["screenshot_path"])
     ws = build(session, tmp_path)[SHEET]
-    assert ws["G4"].value == "Ảnh màn hình"
+    assert ws["H4"].value == "Ảnh màn hình"
     images = _images_by_cell(ws)
-    assert set(images) == {"G6", "G7"}
-    img = images["G6"]
+    assert set(images) == {"H6", "H7"}
+    img = images["H6"]
     assert (img.width, img.height) == (720, 1600)  # embedded sharp: 1080x2400 scaled to 1600 tall
     assert (img.anchor.ext.width, img.anchor.ext.height) == (216 * 9525, 480 * 9525)  # shown 480 px tall
     assert ws.row_dimensions[6].height >= 360
     assert ws.row_dimensions[5].height is None  # Pass row keeps its height
-    assert ws.column_dimensions["G"].width == 34
+    assert ws.column_dimensions["H"].width == 34
 
 
 def test_screenshot_missing_or_unreadable(tmp_path, session):
     Path(session.by_tc["TC3"]["screenshot_path"]).unlink()  # TC2's file is not a real PNG
     ws = build(session, tmp_path)[SHEET]
     assert not ws._images
-    assert ws["G6"].value == ws["G7"].value == "(không tìm thấy ảnh)"
-    assert ws["G5"].value is None
+    assert ws["H6"].value == ws["H7"].value == "(không tìm thấy ảnh)"
+    assert ws["H5"].value is None
 
 
 def test_screenshot_in_plain_sheet(tmp_path):
     s = make_session(tmp_path, source=False)
     _real_png(s.by_tc["TC2"]["screenshot_path"])
     ws = build(s, tmp_path)[SHEET]
-    assert set(_images_by_cell(ws)) == {"I3"}
+    assert set(_images_by_cell(ws)) == {"J3"}
 
 
 def _rerun(session):
@@ -218,18 +218,18 @@ def test_attempts_oldest_first(session):
 def test_history_column_lists_earlier_runs(tmp_path, session):
     _rerun(session)
     ws = build(session, tmp_path)[SHEET]
-    assert [ws[f"{c}4"].value for c in "DEFGH"] == [*RESULT_HEADERS, HISTORY_HEADER]
+    assert [ws[f"{c}4"].value for c in "DEFGHI"] == [*RESULT_HEADERS, HISTORY_HEADER]
     assert ws["E6"].value == "Pass" and ws["E7"].value == "Fail"
-    assert ws["H5"].value is None
-    assert ws["H6"].value.startswith('Lần 1: Fail — "mở cửa số" (MER ')
-    assert ws["H7"].value == "Lần 1: Lỗi thao tác: Mic không bật"
-    assert ws.auto_filter.ref == "A4:H8"
+    assert ws["I5"].value is None
+    assert ws["I6"].value.startswith('Lần 1: Fail — "mở cửa số" (MER ')
+    assert ws["I7"].value == "Lần 1: Lỗi thao tác: Mic không bật"
+    assert ws.auto_filter.ref == "A4:I8"
 
 
 def test_no_history_column_or_sheet_without_reruns(tmp_path, session):
     wb = build(session, tmp_path)
     assert HISTORY_SHEET not in wb.sheetnames
-    assert wb[SHEET]["H4"].value is None
+    assert wb[SHEET]["I4"].value is None
 
 
 def test_history_sheet_has_every_attempt(tmp_path, session):
@@ -251,8 +251,8 @@ def test_history_in_plain_sheet(tmp_path):
     s = make_session(tmp_path, source=False)
     _rerun(s)
     ws = build(s, tmp_path)[SHEET]
-    assert ws.cell(1, 10).value == HISTORY_HEADER
-    assert ws.cell(3, 10).value.startswith("Lần 1: Fail")
+    assert ws.cell(1, 11).value == HISTORY_HEADER
+    assert ws.cell(3, 11).value.startswith("Lần 1: Fail")
 
 
 def test_overview_counts_reruns(tmp_path, session):
@@ -261,3 +261,15 @@ def test_overview_counts_reruns(tmp_path, session):
     values = {ws.cell(r, 1).value: ws.cell(r, 2).value for r in range(1, ws.max_row + 1)}
     assert values["Số câu đã chạy lại"] == 2
     assert values["Đúng sau khi chạy lại"] == 1
+
+
+def test_human_check_column(tmp_path, session):
+    assert RESULT_HEADERS == ["Text app nghe được", "Kết quả", "Human check", "Ghi chú", "Ảnh màn hình"]
+    assert session.store.set_app_human_check(session.by_tc["TC2"]["id"], "Đúng")
+    wb = build(session, tmp_path)
+    ws = wb[SHEET]
+    assert [ws[f"F{r}"].value for r in (5, 6, 7)] == [None, "Đúng", None]
+    assert ws["E6"].value == "Fail" and ws["G6"].value.startswith("MER ")
+    ov = wb[OVERVIEW_SHEET]
+    got = {ov.cell(r, 1).value: ov.cell(r, 2).value for r in range(1, ov.max_row + 1)}
+    assert got["Human check (app)"] == "1 Đúng / 0 Sai / 0 chưa chấm"

@@ -14,6 +14,10 @@ import jiwer
 
 from tts_stt_tool.compare.normalize import normalize
 
+# A sentence this short gives STT no context ("Tắt sync", "Bật ion"): a miss there is often the STT
+# guessing wrong on clear audio, so Block 1 asks a person to listen instead of rejecting the audio.
+SHORT_MAX_WORDS = 3
+
 OpKind = Literal["equal", "sub", "del", "ins"]
 _JIWER_KIND = {"equal": "equal", "substitute": "sub", "delete": "del", "insert": "ins"}
 
@@ -36,6 +40,11 @@ class CompareResult:
 
     def ops_as_dicts(self) -> list[dict]:
         return [asdict(o) for o in self.ops]
+
+    @property
+    def needs_review(self) -> bool:
+        """Missed, but on a short sentence where STT heard something: worth a listen, not a reject."""
+        return not self.correct and bool(self.hyp_norm) and len(self.ref_norm.split()) <= SHORT_MAX_WORDS
 
 
 def _align(ref_words: list[str], hyp_words: list[str]) -> list[WordOp]:

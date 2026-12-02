@@ -155,7 +155,12 @@ async def run_verify(
                 audio, sr = await asyncio.to_thread(sf.read, item["audio_path"], dtype="float32")
                 hyp = await stt.transcribe(audio, sr)
                 result = compare(text, hyp, settings.wer_threshold)
-                status = ItemStatus.PASSED if result.correct else ItemStatus.AUDIO_FAILED
+                if result.correct:
+                    status = ItemStatus.PASSED
+                elif result.needs_review:
+                    status = ItemStatus.NEEDS_REVIEW
+                else:
+                    status = ItemStatus.AUDIO_FAILED
                 if not store.record_verify(item["id"], hyp, result, status, text_tts=text):
                     _LOG.info("block1 item %s edited during verify; result dropped", item["id"])
             consecutive_stt_errors = 0

@@ -11,6 +11,7 @@ from tts_stt_tool.report.excel import (
     SHEET_ERRORS,
     SHEET_FAILED,
     SHEET_OVERVIEW,
+    SHEET_REVIEW,
     SHEET_SKIPPED,
     SHEET_VERIFY,
     build_block1_report,
@@ -53,7 +54,8 @@ def test_report_sheets_and_overview(populated, tmp_path):
     store, set_id, settings = populated
     out = build_block1_report(store, set_id, settings, tmp_path / "r.xlsx")
     wb = openpyxl.load_workbook(out)
-    assert wb.sheetnames == [SHEET_OVERVIEW, SHEET_VERIFY, SHEET_FAILED, SHEET_SKIPPED, SHEET_ERRORS]
+    assert wb.sheetnames == [SHEET_OVERVIEW, SHEET_VERIFY, SHEET_FAILED, SHEET_REVIEW, SHEET_SKIPPED,
+                             SHEET_ERRORS]
     ov = wb[SHEET_OVERVIEW]
     reject = find_value(ov, "Tỉ lệ audio bị loại")
     assert reject.value == pytest.approx(2 / 9)
@@ -71,6 +73,21 @@ def test_overview_no_warning_under_threshold(tmp_path):
     cell = find_value(openpyxl.load_workbook(out)[SHEET_OVERVIEW], "Tỉ lệ audio bị loại")
     assert cell.value == 0
     assert not cell.fill.fgColor.rgb.endswith("FFC7CE")
+
+
+def test_needs_review_is_verified_but_not_rejected(tmp_path):
+    store = Store(tmp_path / "t.db")
+    set_id = store.create_audio_set("b", "f.xlsx", ["S"], "v",
+                                    [_item(0, "bật đèn pha xe", "S"), _item(1, "tắt sync", "S")])
+    a, b = store.get_items(set_id)
+    store.record_verify(a["id"], "bật đèn pha xe", compare("bật đèn pha xe", "bật đèn pha xe"), ItemStatus.PASSED)
+    store.record_verify(b["id"], "tắt xinh", compare("tắt sync", "tắt xinh"), ItemStatus.NEEDS_REVIEW)
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, Settings(data_dir=tmp_path), tmp_path / "r.xlsx"))
+    assert find_value(wb[SHEET_OVERVIEW], "Tỉ lệ audio bị loại").value == 0
+    assert find_value(wb[SHEET_OVERVIEW], "Cần nghe lại").value == 1
+    assert wb[SHEET_REVIEW].max_row == 1 + 1
+    assert wb[SHEET_FAILED].max_row == 1
+    assert store.get_items(set_id)[1]["status"] == ItemStatus.NEEDS_REVIEW.value
 
 
 def test_detail_sheets(populated, tmp_path):
@@ -107,3 +124,24 @@ def test_format_ops():
     ops = compare("mua sữa tươi", "mua sửa").ops
     assert format_ops([o.__dict__ for o in ops]) in ("sữa→sửa; -tươi", "-sữa; tươi→sửa")
     assert format_ops([]) == ""
+
+
+def test_human_check_column_and_overview(populated, tmp_path):
+    store, set_id, settings = populated
+    failed = [i for i in store.get_items(set_id) if i["status"] == ItemStatus.AUDIO_FAILED.value]
+    assert store.set_item_human_check(failed[0]["id"], "Đúng")
+    wb = openpyxl.load_workbook(build_block1_report(store, set_id, settings, tmp_path / "r.xlsx"))
+    assert DETAIL_HEADERS[-2:] == ["Trạng thái", "Human check"]
+    ws = wb[SHEET_FAILED]
+    assert [r[-1].value for r in ws.iter_rows(min_row=2)] == ["Đúng", None]
+    assert [r[-2].value for r in ws.iter_rows(min_row=2)] == ["Audio không đạt"] * 2
+    assert find_value(wb[SHEET_OVERVIEW], "Human check (Bước 1)").value == "1 Đúng / 0 Sai / 1 chưa chấm"
+
+
+def test_human_check_summary():
+    from tts_stt_tool.report.excel import human_check_summary
+
+    rows = [{"status": "Sai", "human_check": "Đúng"}, {"status": "Sai", "human_check": "Sai"},
+            {"status": "Sai", "human_check": None}, {"status": "Đúng", "human_check": None}]
+    assert human_check_summary(rows, ("Sai",)) == "1 Đúng / 1 Sai / 1 chưa chấm"
+    assert human_check_summary([], ("Sai",)) == "0 Đúng / 0 Sai / 0 chưa chấm"

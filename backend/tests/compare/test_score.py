@@ -57,3 +57,27 @@ def test_empty_ref_raises():
 
 def test_numbers_compare_equal():
     assert compare("Mở cửa kính 30%", "mở cửa kính ba mươi phần trăm").correct
+
+
+@pytest.mark.parametrize("hyp", ["bật điều hòa nha", "bật điều hòa nhá", "bật điều hòa nhe", "bật điều hòa nhen"])
+def test_nhe_particles_are_one_word(hyp):
+    assert compare("Bật điều hòa nhé!", hyp).correct
+
+
+def test_nha_inside_words_still_matches():
+    assert compare("tìm nha khoa", "tìm nha khoa").correct
+    assert not compare("tìm nha khoa gần đây", "tìm nhà khoa gần đây").correct
+
+
+@pytest.mark.parametrize(
+    ("ref", "hyp", "review"),
+    [
+        ("Tắt sync", "tắt xinh", True),  # 2 words, STT heard something
+        ("Bật ion nhé", "bật ai ôn nhé", True),  # 3 words
+        ("Bật đèn", "", False),  # heard nothing: reject
+        ("Bật đèn", "bật đèn", False),  # passed
+        ("Mở cửa sổ bên trái", "mở cửa sổ bên phải", False),  # long enough to judge
+    ],
+)
+def test_needs_review_only_for_short_misses(ref, hyp, review):
+    assert compare(ref, hyp).needs_review is review

@@ -613,3 +613,24 @@ def test_new_set_takes_vbee_voices_when_provider_is_vbee(client, tmp_path):
     set_id = create_set(client, tmp_path)
     s = next(s for s in client.get("/api/audio-sets").json() if s["id"] == set_id)
     assert s["voice"] == "hn_x"
+
+
+def test_item_human_check(client, tmp_path):
+    import sqlite3
+
+    set_id = create_set(client, tmp_path)
+    verify_all(client, set_id)
+    ok, failed = [i for i in client.get(f"/api/audio-sets/{set_id}/items").json() if i["status"] == "Đạt"][:2]
+    with sqlite3.connect(tmp_path / "tool.db") as db:
+        db.execute("UPDATE items SET status='Audio không đạt' WHERE id=?", (failed["id"],))
+
+    r = client.patch(f"/api/items/{failed['id']}/human-check", json={"value": "Đúng"})
+    assert r.status_code == 200, r.text
+    assert r.json()["human_check"] == "Đúng" and r.json()["status"] == "Audio không đạt"
+    r = client.patch(f"/api/items/{failed['id']}/human-check", json={"value": None})
+    assert r.status_code == 200 and r.json()["human_check"] is None
+
+    r = client.patch(f"/api/items/{ok['id']}/human-check", json={"value": "Sai"})
+    assert r.status_code == 422 and r.json()["detail"] == "Chỉ chấm lại được câu bị chấm sai"
+    assert client.patch(f"/api/items/{failed['id']}/human-check", json={"value": "x"}).status_code == 422
+    assert client.patch("/api/items/99999/human-check", json={"value": "Đúng"}).status_code == 404
