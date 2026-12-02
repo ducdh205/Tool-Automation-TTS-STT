@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,6 +58,8 @@ class AppContext:
     vbee_transport: Any = None  # httpx transport for Vbee calls (tests inject a mock)
     vbee_status: dict[str, Any] = field(default_factory=lambda: {"ok": None, "message": None})
     voices_mode: Any = None  # the TTS engine mode ctx.voices was listed in (Vbee drops to fewer voices in sync)
+    # held while rules / the Block 1 threshold are saved and rows scored again, and while a Block 1 job starts
+    rules_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def start_wyoming(self) -> None:
         """Start the reference STT server in the background; /health shows a failure."""

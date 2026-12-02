@@ -77,9 +77,9 @@ def _detail_row(i: dict[str, Any]) -> list[Any]:
     ]
 
 
-def human_check_summary(rows: list[dict[str, Any]], statuses: tuple[str, ...]) -> str:
-    """"x Đúng / y Sai / z chưa chấm" over the rows a person may check (status in ``statuses``)."""
-    checkable = [r for r in rows if r["status"] in statuses]
+def human_check_summary(rows: list[dict[str, Any]], statuses: tuple[str, ...], key: str = "status") -> str:
+    """"x Đúng / y Sai / z chưa chấm" over the rows a person may check (``key`` in ``statuses``)."""
+    checkable = [r for r in rows if r.get(key) in statuses]
     ok = sum(1 for r in checkable if r.get("human_check") == "Đúng")
     bad = sum(1 for r in checkable if r.get("human_check") == "Sai")
     return f"{ok} Đúng / {bad} Sai / {len(checkable) - ok - bad} chưa chấm"
@@ -138,8 +138,11 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
     pairs += [
         ("MER trung bình", avg("wer"), PCT),
         ("CER trung bình", avg("cer"), PCT),
-        ("Tỉ lệ audio bị loại", ratio, PCT),
-        ("Human check (Bước 1)", human_check_summary(items, HUMAN_CHECK_ITEM_STATUSES), None),
+        ("Tỉ lệ audio bị loại (Round 1)", ratio, PCT),
+        # a person checks the rows the set's round failed (the round that sends rows to Block 2)
+        (f"Human check (Bước 1, Round {s.get('step2_round', 2)})",
+         human_check_summary(items, HUMAN_CHECK_ITEM_STATUSES, "r2_status" if s.get("step2_round", 2) == 2 else "status"),
+         None),
     ]
     rules = load_rules(settings.data_dir)
     pairs += [
@@ -154,7 +157,7 @@ def _overview(ws: Any, store: Store, audio_set_id: int, settings: Settings, item
         cell = ws.cell(row=row, column=2, value=value)
         if fmt:
             cell.number_format = fmt
-        if label == "Tỉ lệ audio bị loại" and ratio > settings.reject_warn_ratio:
+        if label == "Tỉ lệ audio bị loại (Round 1)" and ratio > settings.reject_warn_ratio:
             cell.fill = RED_FILL
             warn = ws.cell(row=row + 1, column=1, value=(
                 f"⚠ Tỉ lệ audio bị loại vượt ngưỡng {settings.reject_warn_ratio:.0%} — "

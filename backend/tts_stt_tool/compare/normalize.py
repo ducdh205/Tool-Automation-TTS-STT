@@ -42,7 +42,14 @@ def _whole(word: str) -> re.Pattern[str]:
 def _compiled(equivalents: tuple[tuple[str, str], ...], ignore: tuple[str, ...]) -> list[tuple[re.Pattern[str], str]]:
     """Round 2 substitutions in order: equivalents (longest key first), then ignored words (removed)."""
     eq = [(_whole(k), v) for k, v in sorted(equivalents, key=lambda kv: (-len(kv[0]), kv[0]))]  # fixed order
-    return eq + [(_whole(w), " ") for w in sorted(ignore, key=len, reverse=True)]
+
+    def swapped(w: str) -> str:  # an ignored phrase as the text reads once the equivalents ran ("làm ơn nha" → "…nhé")
+        for pattern, value in eq:
+            w = pattern.sub(value, w)
+        return w
+
+    phrases = {swapped(w) for w in ignore}
+    return eq + [(_whole(w), " ") for w in sorted(phrases, key=lambda w: (-len(w), w))]
 
 
 def fix_old_tones(text: str) -> str:

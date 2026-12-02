@@ -120,3 +120,8 @@ def test_broken_user_file_falls_back_to_defaults(tmp_path):
     assert "giống nhau" in rules_problem(tmp_path)
     save_rules(tmp_path, Rules({}, ("ạ",)))
     assert rules_problem(tmp_path) is None
+
+
+def test_ignored_phrase_is_not_masked_by_an_equivalent():
+    r = parse_rules({"equivalents": {"nha": "nhé"}, "ignore": ["làm ơn nha"]})
+    assert normalize("làm ơn nha mở nhạc", r) == "mở nhạc"

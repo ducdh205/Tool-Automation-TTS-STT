@@ -408,6 +408,14 @@ class Store:
             ).fetchall()
         return {r["status"]: r["n"] for r in rows}
 
+    def summary_r2(self, audio_set_id: int) -> dict[str, int]:
+        """Count per Round 2 verdict (rows Round 2 has not scored are left out)."""
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT r2_status, COUNT(*) n FROM items WHERE audio_set_id=? AND r2_status IS NOT NULL"
+                " GROUP BY r2_status", (audio_set_id,)).fetchall()
+        return {r["r2_status"]: r["n"] for r in rows}
+
     def count_with_audio(self, audio_set_id: int) -> int:
         """Rows with audio (approved or not)."""
         with self._conn() as c:
@@ -567,20 +575,31 @@ class Store:
         guard = f" WHERE id=? AND ref_text=? AND status IN ({marks})"
         changed = 0
         with self._conn() as c:
+            # current state in one pass (chunks stay under SQLite's parameter limit), then batched writes
+            current: dict[int, sqlite3.Row] = {}
+            ids = [u.item_id for u in rows]
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for r in c.execute(f"SELECT id, ref_text, status, r2_status FROM items"
+                                   f" WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                    current[r["id"]] = r
+            with_r1: list[tuple[Any, ...]] = []
+            only_r2: list[tuple[Any, ...]] = []
             for u in rows:
+                now = current.get(u.item_id)
+                if now is None or now["ref_text"] != u.ref_text or now["status"] not in VERDICT_STATUSES:
+                    continue  # verified again or failed since: its new scores belong to that run
                 key = (u.item_id, u.ref_text, *VERDICT_STATUSES)
-                before = c.execute("SELECT r2_status FROM items" + guard, key).fetchone()
-                if before is None:
-                    continue
                 r2 = (u.r2.wer if u.r2 else None, u.r2.cer if u.r2 else None, _ops_json(u.r2), u.r2_status.value)
                 if u.r1 is not None:
                     res, st = u.r1
-                    c.execute("UPDATE items SET wer=?, cer=?, ops_json=?, status=?,"
-                              " r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard,
-                              (res.wer, res.cer, _ops_json(res), st.value, *r2, *key))
+                    with_r1.append((res.wer, res.cer, _ops_json(res), st.value, *r2, *key))
                 else:
-                    c.execute("UPDATE items SET r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard, (*r2, *key))
-                changed += before["r2_status"] != u.r2_status.value
+                    only_r2.append((*r2, *key))
+                changed += now["r2_status"] != u.r2_status.value
+            c.executemany("UPDATE items SET wer=?, cer=?, ops_json=?, status=?,"
+                          " r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard, with_r1)
+            c.executemany("UPDATE items SET r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard, only_r2)
         return changed
 
     def rounds_migrated(self) -> bool:

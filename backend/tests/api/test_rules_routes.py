@@ -126,3 +126,22 @@ def test_broken_rules_file_reported_and_fixable(client, tmp_path):
     assert client.put("/api/settings", json={**s, "wer_threshold": 0.2}).status_code == 200
     assert client.put("/api/rules", json={"equivalents": {}, "ignore": ["ạ"]}).status_code == 200
     assert "error" not in client.get("/api/rules").json()
+
+
+def test_failed_rescore_keeps_the_old_rules_file(client, tmp_path, monkeypatch):
+    import tts_stt_tool.api.routes as routes
+
+    def boom(*a, **k):
+        raise RuntimeError("db locked")
+
+    monkeypatch.setattr(routes, "rescore", boom)
+    r = client.put("/api/rules", json={"equivalents": {}, "ignore": ["ạ"]})
+    assert r.status_code == 500 and "chưa đổi" in r.json()["detail"]
+    assert client.get("/api/rules").json()["equivalents"]["nha"] == "nhé"
+
+
+def test_sets_carry_round2_counts(client, tmp_path):
+    set_id = create_set(client, tmp_path)
+    verify_all(client, set_id)
+    s = next(x for x in client.get("/api/audio-sets").json() if x["id"] == set_id)
+    assert s["summary_r2"].get("Đạt", 0) == sum(1 for i in items(client, set_id) if i["r2_status"] == "Đạt")
