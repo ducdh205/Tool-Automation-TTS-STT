@@ -27,6 +27,8 @@ TTS_MAX_POLLS = 120
 STT_POLL_S = 2.0
 LINK_REFRESHES = 2  # audioLink lives 3 minutes; ask for a new one if the download is refused
 BACKOFF_S = (2.0, 4.0, 8.0)  # 429: too many concurrent requests
+# The voices API lists one ownership at a time: Vbee's own voices, the account's own, the community's.
+VOICE_OWNERSHIPS = ("VBEE", "PERSONAL", "COMMUNITY")
 
 
 class VbeeError(Exception):
@@ -52,6 +54,7 @@ class VbeeVoice:
     gender: str | None
     demo: str | None
     credit_factor: float
+    owner: str = "VBEE"  # one of VOICE_OWNERSHIPS
 
 
 def jwt_exp(token: str) -> int | None:
@@ -141,29 +144,34 @@ class VbeeClient:
         return body
 
     # -- voices ------------------------------------------------------------------
-    def _voice_page(self, limit: int, cursor: str | None) -> tuple[list[VbeeVoice], str | None]:
+    def _voice_page(self, limit: int, cursor: str | None,
+                    owner: str = "VBEE") -> tuple[list[VbeeVoice], str | None]:
         # The docs spell the filters both ways; Vbee ignores the one it does not know.
-        params: dict[str, Any] = {"voiceOwnership": "VBEE", "voice_ownership": "VBEE",
+        params: dict[str, Any] = {"voiceOwnership": owner, "voice_ownership": owner,
                                   "languageCode": "vi-VN", "language_code": "vi-VN", "limit": limit}
         if cursor:
             params["cursor"] = cursor
         body = self._json("GET", VOICES_URL, params=params)
         result = body.get("result") or {}
-        voices = [VbeeVoice(code=str(v["code"]), name=str(v.get("name") or v["code"]), gender=v.get("gender"),
-                            demo=v.get("demo"), credit_factor=float(v.get("credit_factor") or 1))
+        voices = [VbeeVoice(code=str(v["code"]), name=str(v.get("name") or v["code"]).strip(), gender=v.get("gender"),
+                            demo=v.get("demo"), credit_factor=float(v.get("credit_factor") or 1), owner=owner)
                   for v in result.get("voices") or [] if isinstance(v, dict) and v.get("code")]
         pagination = result.get("pagination") or {}
         nxt = pagination.get("next_cursor") if pagination.get("has_next_page") else None
         return voices, nxt
 
     def voices(self) -> list[VbeeVoice]:
+        """Every Vietnamese voice the account can speak: Vbee's, then its own, then the community's."""
         out: list[VbeeVoice] = []
-        cursor: str | None = None
-        for _ in range(50):  # safety bound on pages
-            page, cursor = self._voice_page(100, cursor)
-            out += page
-            if not cursor:
-                break
+        seen: set[str] = set()
+        for owner in VOICE_OWNERSHIPS:
+            cursor: str | None = None
+            for _ in range(100):  # safety bound on pages
+                page, cursor = self._voice_page(100, cursor, owner)
+                out += [v for v in page if v.code not in seen]
+                seen.update(v.code for v in page)
+                if not cursor:
+                    break
         return out
 
     def ping(self) -> None:

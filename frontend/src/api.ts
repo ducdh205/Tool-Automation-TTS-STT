@@ -77,7 +77,11 @@ export type JobLane = "block1" | "block2";
 export interface Job { id: string; name: string; done: number; total: number; lane: JobLane; set_id: number | null;
   exclusive?: boolean }
 /** `region` (Bắc / Trung / Nam), `demo` (a ready sample URL) and `credit_factor` come from Vbee. */
-export interface Voice { id: string; label: string; region?: string | null; demo?: string | null; credit_factor?: number | null }
+export interface Voice {
+  id: string; label: string; region?: string | null; demo?: string | null; credit_factor?: number | null;
+  /** Vbee: whose voice it is ("Vbee" | "Của tôi" | "Cộng đồng"). */
+  group?: string | null;
+}
 /** state: device | unauthorized | offline (Android) · no_wda (iPhone seen, WebDriverAgent not answering). */
 export interface DeviceInfo { serial: string; state: string; model: string | null; platform?: "android" | "ios" }
 export type DeviceKey = "back" | "home" | "recents" | "enter" | "del" | "power" | "volup" | "voldown";

@@ -55,12 +55,26 @@ def test_sends_auth_headers_and_pages_voices():
     voices = client(api).voices()
     assert [v.code for v in voices] == ["hn_female_ngochuyen_full_48k-fhg", "hue_female_huonggiang_full_48k-fhg"]
     assert voices[0].name == "HN - Ngọc Huyền" and voices[0].demo.endswith(".mp3") and voices[0].credit_factor == 1
-    first, second = api.requests
+    first, second = api.requests[:2]
     assert first.headers["authorization"] == f"Bearer {TOKEN}" and first.headers["app-id"] == "app"
     q = first.url.params
     assert q["voiceOwnership"] == q["voice_ownership"] == "VBEE"
     assert q["languageCode"] == q["language_code"] == "vi-VN"
     assert second.url.params["cursor"] == "CUR2"
+
+
+def test_voices_list_vbee_personal_and_community_voices_once_each():
+    api = Api({VOICES: [page([voice("hn_female_ngochuyen_full_48k-fhg", "HN - Ngọc Huyền")]),
+                        page([voice("n_hungyen_male_x_vc", "Giọng hưng yên ")]),
+                        page([voice("n_hanoi_female_y_vc", "Thảo Linh")], "C2"),
+                        page([voice("s_hochiminh_male_z_vc", "Thanh Từ"), voice("n_hungyen_male_x_vc", "dup")])]})
+    voices = client(api).voices()
+    assert [(v.code, v.owner) for v in voices] == [
+        ("hn_female_ngochuyen_full_48k-fhg", "VBEE"), ("n_hungyen_male_x_vc", "PERSONAL"),
+        ("n_hanoi_female_y_vc", "COMMUNITY"), ("s_hochiminh_male_z_vc", "COMMUNITY")]
+    assert voices[1].name == "Giọng hưng yên"
+    assert [r.url.params["voiceOwnership"] for r in api.requests] == ["VBEE", "PERSONAL", "COMMUNITY", "COMMUNITY"]
+    assert api.requests[3].url.params["cursor"] == "C2"
 
 
 def test_401_raises_auth_error_without_token_in_message():
@@ -163,7 +177,7 @@ def test_429_retries_then_succeeds():
     busy = httpx.Response(429, json={"error": {"code": "TTS_CCR_MAX_LIMIT_REACHED", "message": "busy"}})
     api = Api({VOICES: [busy, busy, page([voice("hn_a", "A")])]})
     assert [v.code for v in client(api).voices()] == ["hn_a"]
-    assert len(api.requests) == 3
+    assert len(api.requests) == 3 + 2  # then one page each of PERSONAL and COMMUNITY
 
 
 def test_429_gives_up_after_three_retries():

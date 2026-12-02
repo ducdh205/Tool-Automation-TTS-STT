@@ -255,7 +255,9 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 
 /* table */
 .table { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.table-body { flex: 1; overflow: auto; min-height: 0; }
+/* Both reserve the same scrollbar gutter, so the head's columns line up with the scrolling body's. */
+.table-body { flex: 1; overflow: auto; min-height: 0; scrollbar-gutter: stable; }
+.table > .row.head { flex: none; overflow: hidden; scrollbar-gutter: stable; }
 .row { display: grid; align-items: center; gap: 10px; padding: 0 10px; border-bottom: 1px solid var(--border); }
 .row > span { min-width: 0; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; height: 34px; background: var(--panel-2); }

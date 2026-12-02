@@ -326,6 +326,21 @@ async def prepare(dev: DeviceDriver, p: AppProfile, log: list[str], sleep: Sleep
     _elapsed(log, "chuẩn bị", t0)
 
 
+async def wait_listening(dev: DeviceDriver, p: AppProfile, log: list[str], sleep: Sleep) -> None:
+    """Wait until the sheet shows the stop button: the app has finished loading and listens.
+
+    Android reports the mic as recording while the sheet still shows its loading spinner; with
+    two phones sharing one playback, audio played then is lost on that phone.
+    """
+    if not p.stop_label:
+        return
+    t0 = asyncio.get_running_loop().time()
+    if await _wait_for(dev, p.stop_label, p.listen_timeout_s, sleep) is None:
+        raise OperationError(f"App chưa sẵn sàng nghe sau {p.listen_timeout_s:g}s (không thấy nút '{p.stop_label}')")
+    log.append(f"App đã sẵn sàng nghe (thấy nút '{p.stop_label}')")
+    _elapsed(log, "chờ app tải xong", t0)
+
+
 async def speak(devs: list[DeviceDriver], wav: Path, player: AudioPlayer,
                 logs: list[list[str]]) -> list[list[UiNode] | BaseException]:
     """Phase 2: play ``wav`` once for every listening phone; returns each phone's baseline dump.
@@ -482,6 +497,8 @@ def default_attempt(profile: AppProfile, sleep: Sleep = asyncio.sleep) -> Attemp
                 await asyncio.sleep(slowest - lane.prep_s)
             t = loop.time()
             await prepare(lane.dev, profile, logs[i], sleep)
+            if len(lanes) > 1:
+                await wait_listening(lane.dev, profile, logs[i], sleep)
             lane.prep_s = loop.time() - t
 
         out: list[AppCapture | BaseException | None] = list(

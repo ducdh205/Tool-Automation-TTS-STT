@@ -100,7 +100,13 @@ export function VoicePicker({ values, saved, disabled, speed = 1, provider = "vi
   const optionsFor = (region: string, preferred: string[]) => {
     const own = voices.filter((v) => regionOf(v) === region);
     const rank = (v: Voice) => (preferred.includes(v.id) ? preferred.indexOf(v.id) : preferred.length);
-    return { own: [...own].sort((a, b) => rank(a) - rank(b)), other: voices.filter((v) => regionOf(v) !== region) };
+    // Vbee lists its own voices, the account's and the community's: one group each, in that order.
+    const groups = new Map<string, Voice[]>();
+    for (const v of [...own].sort((a, b) => rank(a) - rank(b))) {
+      const key = v.group && v.group !== "Vbee" ? `Miền ${region} · ${v.group}` : `Miền ${region}`;
+      groups.set(key, [...(groups.get(key) ?? []), v]);
+    }
+    return { own: [...groups], other: voices.filter((v) => regionOf(v) !== region) };
   };
 
   return (
@@ -128,11 +134,11 @@ export function VoicePicker({ values, saved, disabled, speed = 1, provider = "vi
                   <option value="">Mặc định (tool tự chọn)</option>
                   {!listed && savedVoice && <option value={savedVoice}>{savedVoice}</option>}
                 </> : !listed && <option value={savedVoice}>{savedVoice || "Mặc định"}</option>}
-                {own.length > 0 && (
-                  <optgroup label={`Miền ${region}`}>
-                    {own.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
+                {own.map(([label, list]) => (
+                  <optgroup key={label} label={label}>
+                    {list.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
                   </optgroup>
-                )}
+                ))}
                 {other.length > 0 && (
                   <optgroup label="Vùng khác">
                     {other.map((o) => <option key={o.id} value={o.id}>{optionLabel(o)}</option>)}
