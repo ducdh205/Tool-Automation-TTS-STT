@@ -95,10 +95,10 @@ it("asks before saving settings whether to wipe the progress of existing sets", 
   await screen.findByRole("button", { name: "Xóa bộ Bộ B" });
   fireEvent.click(trigger);
   const panel = within(within(bar).getByRole("dialog", { name: "Cài đặt chạy" }));
-  const wer = panel.getByRole("spinbutton", { name: /Ngưỡng MER/ });
+  const timeout = panel.getByRole("spinbutton", { name: "Thời gian chờ STT (giây)" });
 
   // Cancel: nothing is saved or deleted.
-  fireEvent.change(wer, { target: { value: "5" } });
+  fireEvent.change(timeout, { target: { value: "45" } });
   fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
   const ask = within(screen.getByRole("alertdialog", { name: "Xóa tiến trình cũ?" }));
   expect(ask.getByText(/2 bộ audio/)).toBeTruthy();
@@ -110,7 +110,7 @@ it("asks before saving settings whether to wipe the progress of existing sets", 
   fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
   const reloads = sets.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Lưu & xóa tiến trình" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, wer_threshold: 0.05 }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, stt_timeout_s: 45 }));
   await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(sets.mock.calls.length).toBeGreaterThan(reloads));
   expect(del).not.toHaveBeenCalled();
@@ -333,4 +333,34 @@ it("step 1: picks the round for step 2, filters on Round 2 and reports a rules s
   fireEvent.click(screen.getByText("Lưu"));
   expect(await screen.findByText("Đã lưu rules · Round 2 chấm lại: 4 câu đổi trạng thái")).toBeTruthy();
   await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+});
+
+it("a new MER threshold alone saves without wiping progress and reloads the re-scored rows", async () => {
+  const mk = (id: number, name: string) => ({ id, name, source_file: "f.xlsx", sheets: ["S1"], voice: null,
+    created_at: "", summary: { "Chờ": 1 } });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "sets").mockResolvedValue([mk(2, "Bộ B")]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "voices").mockResolvedValue([]);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  const items = vi.spyOn(api, "items").mockResolvedValue([]);
+  const save = vi.spyOn(api, "saveSettings").mockImplementation(async (values) => values);
+  const reset = vi.spyOn(api, "resetProgress");
+
+  render(<App />);
+  const bar = (await screen.findAllByRole("button", { name: "Nạp file" }))[0].closest(".runbar") as HTMLElement;
+  fireEvent.click(await within(bar).findByRole("button", { name: /MER ≤ 0%/ }));
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  const panel = within(within(bar).getByRole("dialog", { name: "Cài đặt chạy" }));
+  fireEvent.change(panel.getByRole("spinbutton", { name: /Ngưỡng MER/ }), { target: { value: "5" } });
+  items.mockClear();
+  fireEvent.click(panel.getByRole("button", { name: "Lưu cài đặt" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, wer_threshold: 0.05 }));
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  expect(reset).not.toHaveBeenCalled();
 });

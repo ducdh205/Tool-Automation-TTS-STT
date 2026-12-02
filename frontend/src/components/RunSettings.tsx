@@ -96,8 +96,10 @@ export function RunSettings({ settings, busy, saving, setCount, onSave, vbee, on
       return;
     }
     setError(null);
-    // Old sets were generated with the old settings: let the user drop them in the same step.
-    if (setCount > 0) setConfirming(true);
+    // Old sets were generated with the old settings: let the user drop them in the same step. A new MER threshold
+    // alone keeps them: the server scores both rounds again from the stored STT text.
+    const onlyThreshold = (Object.keys(saved) as Field[]).every((f) => f === "wer" || value(f) === saved[f]);
+    if (setCount > 0 && !onlyThreshold) setConfirming(true);
     else void save(false);
   };
 

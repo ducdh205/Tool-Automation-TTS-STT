@@ -235,7 +235,8 @@ export const api = {
   cancelJob: (jobId: string) => req<{ ok: boolean }>("POST", `/api/jobs/${jobId}/cancel`),
   jobs: () => req<Job[]>("GET", "/api/jobs"),
   settings: () => req<Settings>("GET", "/api/settings"),
-  rules: () => req<Rules>("GET", "/api/rules"),
+  /** `error`: the user's rules.json is broken and the defaults are in use until the rules are saved again. */
+  rules: () => req<Rules & { error?: string }>("GET", "/api/rules"),
   /** 422 → ApiError with `errors` (one per invalid word); 409 while a step 1 job runs. Round 2 is scored again. */
   saveRules: (r: Rules) => req<{ rules: Rules; changed: number }>("PUT", "/api/rules", r),
   setStep2Round: (setId: number, round: Round) =>

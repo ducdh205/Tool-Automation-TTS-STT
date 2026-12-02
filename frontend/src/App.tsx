@@ -156,7 +156,11 @@ export default function App() {
     try {
       setSettings(await api.saveSettings({ ...settings, ...changes }));
       if (!resetProgress) {
-        notify("Đã lưu cài đặt.");
+        const rescored = changes.wer_threshold !== undefined && changes.wer_threshold !== settings.wer_threshold;
+        notify(rescored ? "Đã lưu cài đặt và chấm lại Round 1, Round 2 theo ngưỡng MER mới." : "Đã lưu cài đặt.");
+        // the server scored both rounds again: show the new verdicts
+        const open = setIdRef.current;
+        if (rescored) await Promise.all([loadSets(), open !== null && loadItems(open)]).catch(() => {});
         return;
       }
       // Settings are saved either way; a failed reset is reported, not thrown back into the panel.

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type Rules } from "../api";
 import {
-  RULES_TEMPLATE, downloadJson, mergeRules, parseRulesFile, rowsToRules, rulesToRows, type Overwrite, type RuleRow,
+  RULES_TEMPLATE, downloadJson, duplicateWords, mergeRules, parseRulesFile, rowsToRules, rulesToRows, type Overwrite,
+  type RuleRow,
 } from "../rulesFile";
 import { Icon } from "./Icon";
 
@@ -16,7 +17,10 @@ interface Props {
 
 type Row = RuleRow & { id: number };
 
-interface Preview { incoming: Rules; added: number; overwritten: Overwrite[]; replaceAdded: number; errors: string[] }
+/** ``fatal``: the file itself is unusable, so only its problem is shown and nothing can be applied. */
+interface Preview {
+  incoming: Rules; added: number; overwritten: Overwrite[]; replaceAdded: number; errors: string[]; fatal: boolean;
+}
 
 const GRID = { gridTemplateColumns: "130px minmax(120px, 1fr) minmax(120px, 1fr) 40px" };
 let nextId = 1;
@@ -40,13 +44,24 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mode, setMode] = useState<"merge" | "replace">("merge");
+  // Lưu waits for the stored rules: saving a table that never loaded would overwrite them.
+  const [loaded, setLoaded] = useState(false);
+  const [fileProblem, setFileProblem] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    setSearch(""); setErrors([]); setPreview(null);
-    api.rules().then((r) => { setSaved(r); setRows(withIds(rulesToRows(r))); })
-      .catch((e: Error) => setErrors([e.message]));
+    // a reopened popup starts from the stored rules, never from edits cancelled last time
+    setSearch(""); setErrors([]); setPreview(null); setRows([]); setLoaded(false); setFileProblem(null);
+    let live = true;
+    api.rules().then(({ error, ...r }) => {
+      if (!live) return;
+      setSaved(r);
+      setRows(withIds(rulesToRows(r)));
+      setFileProblem(error ?? null);
+      setLoaded(true);
+    }).catch((e: Error) => { if (live) setErrors([e.message]); });
+    return () => { live = false; };
   }, [open]);
 
   if (!open) return null;
@@ -57,6 +72,11 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
   const update = (id: number, patch: Partial<RuleRow>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
   const save = async () => {
+    const dups = duplicateWords(rows);
+    if (dups.length) {
+      setErrors(dups.map((w) => `"${w}": trùng với một từ khác trong bảng — sửa hoặc xoá một dòng`));
+      return;
+    }
     setSaving(true);
     setErrors([]);
     try {
@@ -73,11 +93,11 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
 
   const readFile = async (file: File | undefined) => {
     if (!file) return;
-    const { rules: incoming, errors: bad } = parseRulesFile(await readText(file));
+    const { rules: incoming, errors: bad, fatal } = parseRulesFile(await readText(file));
     const merged = mergeRules(rowsToRules(rows.filter((r) => !blank(r))), incoming, "merge");
     setMode("merge");
     setPreview({ incoming, added: merged.added, overwritten: merged.overwritten,
-      replaceAdded: rulesToRows(incoming).length, errors: bad });
+      replaceAdded: rulesToRows(incoming).length, errors: bad, fatal });
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -119,23 +139,27 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
 
         {preview && (
           <div className="rules-preview" role="region" aria-label="Xem trước import">
-            <b>{preview.added} mới, {preview.overwritten.length} ghi đè</b>
-            {preview.overwritten.length > 0 && (
+            {preview.fatal ? <b>Không dùng được file này</b> : <b>{preview.added} mới, {preview.overwritten.length} ghi đè</b>}
+            {!preview.fatal && preview.overwritten.length > 0 && (
               <ul>{preview.overwritten.map((o) => <li key={o.word}>{o.word}: {o.from} → {o.to}</li>)}</ul>
             )}
             {preview.errors.length > 0 && (
               <ul className="rules-errors">{preview.errors.map((e) => <li key={e}>{e}</li>)}</ul>
             )}
             <div className="rules-preview-actions">
-              <label className="radio-line">
-                <input type="radio" name="rules-import" checked={mode === "merge"} onChange={() => setMode("merge")} />Gộp
-              </label>
-              <label className="radio-line" title={`Bỏ hết rules đang có, chỉ giữ ${preview.replaceAdded} luật trong file`}>
-                <input type="radio" name="rules-import" checked={mode === "replace"} onChange={() => setMode("replace")} />Thay toàn bộ
-              </label>
+              {!preview.fatal && (
+                <>
+                  <label className="radio-line">
+                    <input type="radio" name="rules-import" checked={mode === "merge"} onChange={() => setMode("merge")} />Gộp
+                  </label>
+                  <label className="radio-line" title={`Bỏ hết rules đang có, chỉ giữ ${preview.replaceAdded} luật trong file`}>
+                    <input type="radio" name="rules-import" checked={mode === "replace"} onChange={() => setMode("replace")} />Thay toàn bộ
+                  </label>
+                </>
+              )}
               <span className="spacer" />
-              <button className="btn" onClick={() => setPreview(null)}>Bỏ</button>
-              <button className="btn primary" onClick={applyImport}>Áp vào bảng</button>
+              <button className="btn" onClick={() => setPreview(null)}>{preview.fatal ? "Đóng" : "Bỏ"}</button>
+              {!preview.fatal && <button className="btn primary" onClick={applyImport}>Áp vào bảng</button>}
             </div>
           </div>
         )}
@@ -170,12 +194,13 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
           </div>
         </div>
 
+        {fileProblem && <div className="rules-errors" role="status">{fileProblem}</div>}
         {errors.length > 0 && <ul className="rules-errors" role="alert">{errors.map((e) => <li key={e}>{e}</li>)}</ul>}
 
         <footer>
           <span className="small muted">{count} luật · chỉ áp ở Round 2</span>
           <button className="btn" onClick={onClose} disabled={saving}>Huỷ</button>
-          <button className="btn primary" onClick={() => void save()} disabled={saving || busy}
+          <button className="btn primary" onClick={() => void save()} disabled={saving || busy || !loaded}
             title={busy ? "Đang chạy job Bước 1 — chờ xong rồi lưu" : "Lưu và chấm lại Round 2"}>
             {saving ? "Đang lưu…" : "Lưu"}
           </button>

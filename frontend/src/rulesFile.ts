@@ -16,8 +16,18 @@ export const RULES_TEMPLATE = {
 
 const empty = (): Rules => ({ equivalents: {}, ignore: [] });
 
-/** How the server compares words: trimmed, lower case, NFC. */
-const key = (w: string) => w.trim().toLowerCase().normalize("NFC");
+// Two tone-placement conventions ("hòa" / "hoà"): the server keeps the tone on the second vowel of an open syllable.
+const TONE = `[${String.fromCharCode(0x300, 0x301, 0x303, 0x309, 0x323)}]`; // huyền, sắc, ngã, hỏi, nặng (combining)
+const OLD_TONE = new RegExp(String.raw`(o)(${TONE})([ae])(?![\p{L}\p{M}\p{N}])|(u)(${TONE})(y)(?![\p{L}\p{M}\p{N}])`, "gu");
+
+/** A word as the server compares it: lower case, one tone convention, punctuation dropped, single spaces.
+ *  (The server also reads numbers out; the preview does not, so "2" and "hai" still look different here.) */
+export function wordKey(w: string): string {
+  const toned = w.toLowerCase().normalize("NFD")
+    .replace(OLD_TONE, (_m, o, t1, v, u, t2, y) => (o ? o + v + t1 : u + y + t2)).normalize("NFC");
+  return toned.replace(/[^\p{L}\p{M}\p{N}\s]|_/gu, " ").split(/\s+/).filter(Boolean).join(" ");
+}
+const key = wordKey;
 
 export function rulesToRows(r: Rules): RuleRow[] {
   return [
@@ -35,23 +45,27 @@ export function rowsToRules(rows: RuleRow[]): Rules {
   return out;
 }
 
-/** A rules file read in the browser; entries of the wrong type are reported and left out. */
-export function parseRulesFile(text: string): { rules: Rules; errors: string[] } {
+/** A rules file read in the browser; entries of the wrong type are reported and left out. ``fatal``: the file
+ *  itself is unusable (not JSON, wrong shape) — nothing from it may be applied. */
+export function parseRulesFile(text: string): { rules: Rules; errors: string[]; fatal: boolean } {
   let data: unknown;
   try {
     data = JSON.parse(text.replace(/^﻿/, ""));
   } catch {
-    return { rules: empty(), errors: ["File không phải JSON hợp lệ"] };
+    return { rules: empty(), errors: ["File không phải JSON hợp lệ"], fatal: true };
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return { rules: empty(), errors: ["File rules phải là một object JSON có \"equivalents\" và/hoặc \"ignore\""] };
+    return { rules: empty(), errors: ["File rules phải là một object JSON có \"equivalents\" và/hoặc \"ignore\""],
+      fatal: true };
   }
   const obj = data as Record<string, unknown>;
   const rules = empty();
   const errors: string[] = [];
+  let fatal = false;
   const eq = obj.equivalents ?? {};
   if (typeof eq !== "object" || eq === null || Array.isArray(eq)) {
     errors.push("\"equivalents\" phải là object dạng {\"từ\": \"thay bằng\"}");
+    fatal = true;
   } else {
     for (const [w, to] of Object.entries(eq as Record<string, unknown>)) {
       if (w.startsWith("_")) continue;
@@ -62,13 +76,27 @@ export function parseRulesFile(text: string): { rules: Rules; errors: string[] }
   const ig = obj.ignore ?? [];
   if (!Array.isArray(ig)) {
     errors.push("\"ignore\" phải là danh sách [\"từ\", ...]");
+    fatal = true;
   } else {
     for (const w of ig) {
       if (typeof w === "string") rules.ignore.push(w);
       else errors.push(`Từ bỏ qua ${JSON.stringify(w)}: phải là chữ`);
     }
   }
-  return { rules, errors };
+  return { rules: fatal ? empty() : rules, errors, fatal };
+}
+
+/** Words typed more than once (the server would refuse them; a plain object would keep only the last). */
+export function duplicateWords(rows: RuleRow[]): string[] {
+  const seen = new Set<string>();
+  const dups: string[] = [];
+  for (const r of rows) {
+    const k = key(r.word);
+    if (!k) continue;
+    if (seen.has(k)) dups.push(r.word.trim());
+    seen.add(k);
+  }
+  return dups;
 }
 
 /** Rules after an import: "merge" adds the file's words to the current ones (the file wins), "replace" keeps only the file. */

@@ -106,3 +106,45 @@ test("Tải mẫu and Xuất download JSON files", async () => {
   fireEvent.click(screen.getByText("Xuất"));
   expect(dl).toHaveBeenCalledWith("rules.json", SAVED);
 });
+
+test("an invalid file shows the problem and offers nothing to apply", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.change(screen.getByLabelText("Chọn file rules"),
+    { target: { files: [new File(["[1, 2]"], "r.json", { type: "application/json" })] } });
+  expect(await screen.findByText(/phải là một object JSON/)).toBeTruthy();
+  expect(screen.queryByText("Áp vào bảng")).toBeNull();
+  expect(screen.queryByLabelText("Thay toàn bộ")).toBeNull();
+  expect(words()).toEqual(["nha", "sđt", "ạ"]);
+});
+
+test("reopening drops cancelled edits; Lưu waits for the stored rules", async () => {
+  vi.spyOn(api, "rules").mockResolvedValue(structuredClone(SAVED));
+  const save = vi.spyOn(api, "saveRules");
+  const { rerender } = render(<RulesDialog open busy={false} onClose={() => {}} onSaved={() => {}} />);
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("+ Thêm"));
+  rerender(<RulesDialog open={false} busy={false} onClose={() => {}} onSaved={() => {}} />);
+  vi.spyOn(api, "rules").mockRejectedValue(new Error("mất kết nối"));
+  rerender(<RulesDialog open busy={false} onClose={() => {}} onSaved={() => {}} />);
+  expect(await screen.findByText("mất kết nối")).toBeTruthy();
+  expect(screen.queryAllByLabelText("Từ")).toEqual([]);
+  expect((screen.getByText("Lưu") as HTMLButtonElement).disabled).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("the same word typed twice is reported instead of silently dropped", async () => {
+  const { save } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("+ Thêm"));
+  fireEvent.change(within(screen.getAllByTestId("rule-row")[0]).getByLabelText("Từ"), { target: { value: "Nha" } });
+  fireEvent.click(screen.getByText("Lưu"));
+  expect(await screen.findByText(/"nha": trùng với một từ khác/i)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a broken rules.json on the server is shown", async () => {
+  vi.spyOn(api, "rules").mockResolvedValue({ ...structuredClone(SAVED), error: "File rules.json lỗi (x)" });
+  render(<RulesDialog open busy={false} onClose={() => {}} onSaved={() => {}} />);
+  expect(await screen.findByText("File rules.json lỗi (x)")).toBeTruthy();
+});

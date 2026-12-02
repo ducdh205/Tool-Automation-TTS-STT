@@ -1,4 +1,4 @@
-import { mergeRules, parseRulesFile, RULES_TEMPLATE, rowsToRules, rulesToRows } from "./rulesFile";
+import { duplicateWords, mergeRules, parseRulesFile, RULES_TEMPLATE, rowsToRules, rulesToRows } from "./rulesFile";
 
 test("parseRulesFile rejects a JSON that is not an object", () => {
   const r = parseRulesFile("[]");
@@ -65,4 +65,25 @@ test("the template parses cleanly", () => {
   expect(r.errors).toEqual([]);
   expect(Object.keys(r.rules.equivalents).length).toBeGreaterThan(0);
   expect(r.rules.ignore.length).toBeGreaterThan(0);
+});
+
+test("a file-level problem is fatal; a bad entry is not", () => {
+  expect(parseRulesFile("[]").fatal).toBe(true);
+  expect(parseRulesFile("not json").fatal).toBe(true);
+  expect(parseRulesFile(JSON.stringify({ ignore: "ạ" })).fatal).toBe(true);
+  expect(parseRulesFile(JSON.stringify({ equivalents: { a: 1, nha: "nhé" } })).fatal).toBe(false);
+});
+
+test("words compare like the server: tone placement, spaces and punctuation", () => {
+  const r = mergeRules({ equivalents: { hoà: "x" }, ignore: ["làm ơn"] },
+    { equivalents: { "Hòa": "y" }, ignore: ["làm  ơn!"] }, "merge");
+  expect(r.added).toBe(0);
+  expect(r.overwritten).toEqual([{ word: "hoà", from: "x", to: "y" }]);
+});
+
+test("duplicateWords finds rows that are the same word for the server", () => {
+  expect(duplicateWords([
+    { kind: "eq", word: "nha", to: "nhé" }, { kind: "ignore", word: "ạ", to: "" },
+    { kind: "eq", word: "NHA ", to: "nhá" }, { kind: "eq", word: "", to: "" },
+  ])).toEqual(["NHA"]);
 });
