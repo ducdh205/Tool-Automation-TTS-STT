@@ -124,7 +124,7 @@ HUMAN_CHECK_APP_STATUSES = (AppStatus.FAILED.value,)
 _RESULT_SELECT = (
     # text/audio as they were when the run was created: later edits must not change what was tested
     "SELECT r.*, i.sheet, i.tc_id, i.turn, i.feature, i.priority, i.text_raw, i.source_row, i.speaker,"
-    " i.region, i.expected, i.status AS item_status,"
+    " i.region, i.expected, i.status AS item_status, i.human_check AS item_human_check,"
     " COALESCE(r.text_tts_snap, i.text_tts) AS text_tts, COALESCE(r.audio_snap, i.audio_path) AS audio_path"
     " FROM app_results r JOIN items i ON i.id = r.item_id"
 )
@@ -140,8 +140,11 @@ _RESET_SQL = (
 )
 
 
-# a row Block 2 can play: generated (verified or not), still enabled
+# a row with audio: generated (verified or not), still enabled
 _HAS_AUDIO = "enabled=1 AND audio_path IS NOT NULL AND status<>?"
+# a row Block 1 approved for Block 2: verify passed, or a person listened and said Đúng
+_APPROVED = "(status=? OR human_check=?)"
+_APPROVED_ARGS = (ItemStatus.PASSED.value, "Đúng")
 
 
 def _now() -> str:
@@ -365,10 +368,16 @@ class Store:
         return {r["status"]: r["n"] for r in rows}
 
     def count_with_audio(self, audio_set_id: int) -> int:
-        """Rows ready for Block 2 (see ``create_app_run``)."""
+        """Rows with audio (approved or not)."""
         with self._conn() as c:
             return c.execute(f"SELECT COUNT(*) FROM items WHERE audio_set_id=? AND {_HAS_AUDIO}",
                              (audio_set_id, ItemStatus.SKIPPED.value)).fetchone()[0]
+
+    def count_approved(self, audio_set_id: int) -> int:
+        """Rows ready for Block 2 (see ``create_app_run``)."""
+        with self._conn() as c:
+            return c.execute(f"SELECT COUNT(*) FROM items WHERE audio_set_id=? AND {_HAS_AUDIO} AND {_APPROVED}",
+                             (audio_set_id, ItemStatus.SKIPPED.value, *_APPROVED_ARGS)).fetchone()[0]
 
     # -- items ------------------------------------------------------------
     def get_items(self, audio_set_id: int, status: ItemStatus | None = None) -> list[dict[str, Any]]:
@@ -495,11 +504,12 @@ class Store:
                 (audio_set_id, serial, device_model, profile_name, app_version, platform, _now(), wer_threshold),
             )
             run_id = int(cur.lastrowid)
-            # every row with audio goes to the app, whatever its verify result (shown beside it)
+            # only rows Block 1 approved (Đạt, or human check Đúng) go to the app
             sql = ("INSERT INTO app_results(app_run_id, item_id, status, updated_at, text_tts_snap, audio_snap)"
                    " SELECT ?, id, ?, ?, text_tts, audio_path FROM items"
-                   f" WHERE audio_set_id=? AND {_HAS_AUDIO}")
-            params: list[Any] = [run_id, AppStatus.PENDING.value, _now(), audio_set_id, ItemStatus.SKIPPED.value]
+                   f" WHERE audio_set_id=? AND {_HAS_AUDIO} AND {_APPROVED}")
+            params: list[Any] = [run_id, AppStatus.PENDING.value, _now(), audio_set_id, ItemStatus.SKIPPED.value,
+                                 *_APPROVED_ARGS]
             if item_ids is not None:
                 sql += f" AND id IN ({','.join('?' * len(item_ids)) or 'NULL'})"
                 params += list(item_ids)
@@ -562,8 +572,9 @@ class Store:
             run = c.execute("SELECT audio_set_id FROM app_runs WHERE id=?", (run_id,)).fetchone()
             if run is None:
                 return 0
-            playable = (f"SELECT id FROM items WHERE audio_set_id=? AND {_HAS_AUDIO} AND id IN ({marks})")
-            p_args = [run["audio_set_id"], ItemStatus.SKIPPED.value, *item_ids]
+            playable = (f"SELECT id FROM items WHERE audio_set_id=? AND {_HAS_AUDIO} AND {_APPROVED}"
+                        f" AND id IN ({marks})")
+            p_args = [run["audio_set_id"], ItemStatus.SKIPPED.value, *_APPROVED_ARGS, *item_ids]
             c.execute(
                 f"INSERT INTO app_attempts(app_result_id, {_ATTEMPT_COLS})"
                 f" SELECT id, {_ATTEMPT_COLS} FROM app_results"
@@ -615,7 +626,10 @@ class Store:
             return self._with_history(c, [r])[0] if r else None
 
     def pending_for_block2(self, run_id: int) -> list[dict[str, Any]]:
-        return [r for r in self.app_results(run_id) if r["status"] in (AppStatus.PENDING.value, AppStatus.OP_ERROR.value)]
+        """Rows still to play, skipping any whose item lost its Block 1 approval since (they wait as they are)."""
+        return [r for r in self.app_results(run_id)
+                if r["status"] in (AppStatus.PENDING.value, AppStatus.OP_ERROR.value)
+                and (r["verify"] == VerifyStatus.PASSED.value or r["item_human_check"] == "Đúng")]
 
     def record_app_result(
         self, result_id: int, status: AppStatus, app_text: str | None, result: CompareResult | None,

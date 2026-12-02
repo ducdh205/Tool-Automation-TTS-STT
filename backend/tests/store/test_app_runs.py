@@ -18,10 +18,11 @@ def env(tmp_path):
     for r, st in zip(rows, [ItemStatus.PASSED, ItemStatus.PASSED, ItemStatus.AUDIO_FAILED], strict=True):
         store.record_generated(r["id"], f"{r['id']}.wav", 1)
         store.record_verify(r["id"], r["text_tts"], compare(r["text_tts"], r["text_tts"]), st)
+    store.set_item_human_check(rows[2]["id"], "Đúng")  # a person listened: the failed audio is fine
     return store, set_id
 
 
-def test_run_contains_every_item_with_audio(env):
+def test_run_contains_every_approved_item(env):
     store, set_id = env
     run_id = store.create_app_run(set_id, "SER1", "22120RN86G", "Vita Work (dev)", "1.2.3")
     results = store.app_results(run_id)
@@ -68,14 +69,45 @@ def test_results_keep_text_and_audio_snapshot(env):
     again = store.app_results(run_id)[0]
     assert again["text_tts"] == "bật đèn"
     assert again["audio_path"] == row["audio_path"] and again["audio_path"]
-    assert [r["id"] for r in store.pending_for_block2(run_id)][0] == row["id"]
+    # the edited sentence must go through Block 1 again before the app hears it
+    assert row["id"] not in [r["id"] for r in store.pending_for_block2(run_id)]
 
 
 def test_create_app_run_with_item_ids(env):
     store, set_id = env
     ids = [i["id"] for i in store.get_items(set_id)]
     run_id = store.create_app_run(set_id, "SER", None, "p", None, item_ids=[ids[1], ids[2]])
-    assert [r["item_id"] for r in store.app_results(run_id)] == [ids[1], ids[2]]  # audio failed still runs
+    assert [r["item_id"] for r in store.app_results(run_id)] == [ids[1], ids[2]]  # audio failed runs once a person checked it Đúng
+
+
+def test_run_skips_unapproved_rows(env):
+    store, set_id = env
+    a, b, c = store.get_items(set_id)
+    store.set_item_human_check(c["id"], None)  # Audio không đạt, nobody listened yet
+    run_id = store.create_app_run(set_id, "SER", None, "p", None)
+    assert [r["item_id"] for r in store.app_results(run_id)] == [a["id"], b["id"]]
+    store.set_item_human_check(c["id"], "Sai")
+    assert store.count_approved(set_id) == 2
+
+
+def test_pending_skips_row_that_lost_approval(env):
+    store, set_id = env
+    run_id = store.create_app_run(set_id, "SER", None, "p", None)
+    a, b, c = store.app_results(run_id)
+    store.record_generated(c["item_id"], "new.wav", 2)  # regenerated: status and human check reset
+    assert [r["id"] for r in store.pending_for_block2(run_id)] == [a["id"], b["id"]]
+    assert store.get_app_result(c["id"])["status"] == AppStatus.PENDING.value
+
+
+def test_rerun_leaves_unapproved_rows_alone(env):
+    store, set_id = env
+    run_id = store.create_app_run(set_id, "SER", None, "p", None)
+    a, b, c = store.app_results(run_id)
+    store.record_app_result(c["id"], AppStatus.FAILED, "x", compare("mở cốp", "x"), None, "")
+    store.set_item_human_check(c["item_id"], None)
+    assert store.rerun_app_results(run_id, [c["item_id"]]) == 0
+    kept = store.get_app_result(c["id"])
+    assert kept["status"] == AppStatus.FAILED.value and kept["history"] == []
 
 
 def test_unverified_and_disabled_rows(tmp_path):
@@ -87,11 +119,13 @@ def test_unverified_and_disabled_rows(tmp_path):
     store.set_enabled(b["id"], False)  # disabled rows stay out
     assert store.get_item(a["id"])["verify"] == "Chưa" and c["verify"] == "Chưa"
     assert store.count_with_audio(set_id) == 1
+    assert store.count_approved(set_id) == 0
     run_id = store.create_app_run(set_id, "SER", None, "p", None)
-    assert [(r["item_id"], r["verify"]) for r in store.app_results(run_id)] == [(a["id"], "Chưa")]
-    # the verify column follows the item, so a later verify shows up on the existing run
+    assert store.app_results(run_id) == []
     store.record_verify(a["id"], "a", compare("a", "a"), ItemStatus.PASSED)
-    assert store.app_results(run_id)[0]["verify"] == "Đạt"
+    assert store.count_approved(set_id) == 1
+    run_id = store.create_app_run(set_id, "SER", None, "p", None)
+    assert [(r["item_id"], r["verify"]) for r in store.app_results(run_id)] == [(a["id"], "Đạt")]
 
 
 def test_screenshot_path_and_source_row(env):
@@ -152,6 +186,7 @@ def test_rerun_adds_items_missing_from_the_run_and_takes_current_audio(env):
     a = store.app_results(run_id)[0]
     store.record_app_result(a["id"], AppStatus.FAILED, "x", compare("bật đèn", "x"), None, "")
     store.record_generated(first["id"], "new.wav", 2)  # audio regenerated in step 1 since the run
+    store.record_verify(first["id"], "bật đèn", compare("bật đèn", "bật đèn"), ItemStatus.PASSED)  # and passed again
     other = store.get_items(set_id)[1]
 
     assert store.rerun_app_results(run_id, [first["id"], other["id"]]) == 2

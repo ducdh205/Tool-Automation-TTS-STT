@@ -65,6 +65,8 @@ def test_item_human_check_cleared_on_text_edit_verify_regenerate(env):
 
 
 def _run_with_sai(store, set_id):
+    for it in store.get_items(set_id)[1:]:  # approve the failed rows so all three reach Block 2
+        store.set_item_human_check(it["id"], "Đúng")
     run_id = store.create_app_run(set_id, "SER1", "m", "p", None, wer_threshold=0.0)
     a, b, c = store.app_results(run_id)
     store.record_app_result(a["id"], AppStatus.FAILED, "bật đen", compare("bật đèn", "bật đen"), None, "")
