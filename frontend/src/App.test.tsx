@@ -262,11 +262,18 @@ it("step 2 locks the rows Block 1 has not approved and filters them", async () =
   vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
   vi.spyOn(api, "settings").mockResolvedValue(settings);
   vi.spyOn(api, "appRuns").mockResolvedValue([]);
-  vi.spyOn(api, "items").mockResolvedValue([row(0, "Đạt"), row(1, "Cần nghe lại", "Sai")]);
+  const items = vi.spyOn(api, "items").mockResolvedValue([row(1, "Cần nghe lại", "Sai")]);
 
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1200, height: 600 } as DOMRect);
+  const first = render(<App />);
+  await screen.findByText("TC-1");
+  // nothing approved yet: step 2 still opens (old runs stay reachable), only running is blocked
+  expect((screen.getByText("Bước 2 — Test app").closest("button") as HTMLButtonElement).disabled).toBe(false);
+  first.unmount();
+
+  items.mockResolvedValue([row(0, "Đạt"), row(1, "Cần nghe lại", "Sai")]);
   render(<App />);
   await screen.findByText("TC-1");
   fireEvent.click(screen.getByText("Bước 2 — Test app"));

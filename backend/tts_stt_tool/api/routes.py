@@ -36,7 +36,7 @@ from tts_stt_tool.report.device_label import device_tag
 from tts_stt_tool.report.excel import build_block1_report, export_block1_csv
 from tts_stt_tool.report.result_export import build_result_report, result_suffix
 from tts_stt_tool.report.session_zip import build_session_zip, session_root_name
-from tts_stt_tool.store.db import ItemStatus
+from tts_stt_tool.store.db import AppStatus, ItemStatus
 from tts_stt_tool.stt.wyoming_client import WyomingStt
 from tts_stt_tool.tts.base import VoiceInfo
 from tts_stt_tool.tts.speed import MAX_SPEED, MIN_SPEED
@@ -1022,6 +1022,11 @@ async def resume_app_run(request: Request, run_id: int) -> dict[str, str]:
     if pair is not None and await _connected(ctx, pair["serial"]):
         await _require_same_app(ctx, pair, profile)
         runs.append((pair["id"], pair["serial"]))  # the other phone of this job is here too: go on together
+    waiting = any(ctx.store.app_summary(r).get(s, 0) for r, _ in runs
+                  for s in (AppStatus.PENDING.value, AppStatus.OP_ERROR.value))
+    if waiting and not any(ctx.store.pending_for_block2(r) for r, _ in runs):
+        raise HTTPException(422, "Các câu còn chờ chưa qua Bước 1 hoặc đã có audio mới"
+                                 " — duyệt ở Bước 1 rồi chọn các câu đó và chạy lại")
     return {"job_id": _start_block2(ctx, run["audio_set_id"], runs, profile)}
 
 

@@ -472,6 +472,19 @@ def test_resume_pair_runs_both(pair_ctx):
         assert "Chờ" not in {x["status"] for x in c.get(f"/api/app-runs/{run}/results").json()}
 
 
+def test_resume_explains_when_every_waiting_row_lost_approval(ctx):
+    c, _, _, tmp_path = ctx
+    set_id, run_id = finished_run(c, tmp_path)
+    store = c.app.state.ctx.store
+    first = store.app_results(run_id)[0]
+    store.rerun_app_results(run_id, [first["item_id"]])  # waits again...
+    store.record_generated(first["item_id"], "new.wav", 2)  # ...but its audio was regenerated, not verified
+    r = c.post(f"/api/app-runs/{run_id}/resume")
+    assert r.status_code == 422
+    assert r.json()["detail"] == ("Các câu còn chờ chưa qua Bước 1 hoặc đã có audio mới"
+                                  " — duyệt ở Bước 1 rồi chọn các câu đó và chạy lại")
+
+
 def test_resume_pair_when_partner_deleted(pair_ctx):
     c, fakes, spk, tmp_path = pair_ctx
     name = fast_profile(c)

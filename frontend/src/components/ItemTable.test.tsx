@@ -204,6 +204,14 @@ describe("app mode is read-only (review2 #6)", () => {
     expect(ok.className).not.toContain("locked");
     expect(ok.textContent).not.toContain("Chưa qua bước 1");
   });
+
+  it("labels a waiting step 2 result whose row lost Block 1 approval", () => {
+    const rows = [makeItem(0, { audio_path: "a.wav", status: "Đã sinh audio", verify: "Chưa" })];
+    const ar = { id: 100, app_run_id: 1, item_id: 1, status: "Chờ", app_text: null, wer: null, cer: null, ops: [],
+      error: null, log: null } as unknown as AppResult;
+    render(<ItemTable items={rows} onPatch={() => {}} app={new Map([[1, ar]])} />);
+    expect((screen.getByText("TC-0").closest("[data-row]") as HTMLElement).textContent).toContain("Chưa qua bước 1");
+  });
 });
 
 describe("human check", () => {

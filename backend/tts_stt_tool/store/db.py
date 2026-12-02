@@ -124,7 +124,7 @@ HUMAN_CHECK_APP_STATUSES = (AppStatus.FAILED.value,)
 _RESULT_SELECT = (
     # text/audio as they were when the run was created: later edits must not change what was tested
     "SELECT r.*, i.sheet, i.tc_id, i.turn, i.feature, i.priority, i.text_raw, i.source_row, i.speaker,"
-    " i.region, i.expected, i.status AS item_status, i.human_check AS item_human_check,"
+    " i.region, i.expected, i.status AS item_status, i.human_check AS item_human_check, i.audio_path AS item_audio,"
     " COALESCE(r.text_tts_snap, i.text_tts) AS text_tts, COALESCE(r.audio_snap, i.audio_path) AS audio_path"
     " FROM app_results r JOIN items i ON i.id = r.item_id"
 )
@@ -626,10 +626,12 @@ class Store:
             return self._with_history(c, [r])[0] if r else None
 
     def pending_for_block2(self, run_id: int) -> list[dict[str, Any]]:
-        """Rows still to play, skipping any whose item lost its Block 1 approval since (they wait as they are)."""
+        """Rows still to play, skipping any whose queued audio is not the one Block 1 approves now
+        (approval lost, or given to newer audio): they wait as they are, a rerun queues the current audio."""
         return [r for r in self.app_results(run_id)
                 if r["status"] in (AppStatus.PENDING.value, AppStatus.OP_ERROR.value)
-                and (r["verify"] == VerifyStatus.PASSED.value or r["item_human_check"] == "Đúng")]
+                and (r["verify"] == VerifyStatus.PASSED.value or r["item_human_check"] == "Đúng")
+                and r["audio_path"] == r["item_audio"]]
 
     def record_app_result(
         self, result_id: int, status: AppStatus, app_text: str | None, result: CompareResult | None,

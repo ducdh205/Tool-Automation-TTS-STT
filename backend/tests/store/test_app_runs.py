@@ -99,6 +99,16 @@ def test_pending_skips_row_that_lost_approval(env):
     assert store.get_app_result(c["id"])["status"] == AppStatus.PENDING.value
 
 
+def test_pending_skips_row_whose_approved_audio_is_not_the_one_queued(env):
+    store, set_id = env
+    run_id = store.create_app_run(set_id, "SER", None, "p", None)
+    c = store.app_results(run_id)[2]  # queued with its first audio, approved by a person
+    store.record_app_result(c["id"], AppStatus.OP_ERROR, None, None, "lỗi", "")
+    store.record_generated(c["item_id"], "new.wav", 2)  # regenerated, and the new audio passes
+    store.record_verify(c["item_id"], "mở cốp", compare("mở cốp", "mở cốp"), ItemStatus.PASSED)
+    assert c["id"] not in [r["id"] for r in store.pending_for_block2(run_id)]
+
+
 def test_rerun_leaves_unapproved_rows_alone(env):
     store, set_id = env
     run_id = store.create_app_run(set_id, "SER", None, "p", None)

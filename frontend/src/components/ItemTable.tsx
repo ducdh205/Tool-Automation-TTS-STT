@@ -232,7 +232,7 @@ export function ItemTable({
                   </span>
                 )}
                 <span>
-                  {app && !ar && locked ? (
+                  {app && locked && (!ar || ar.status === "Chờ" || ar.status === "Lỗi thao tác") ? (
                     <span className="badge st-skip" title="Bước 1 chưa duyệt câu này: cần Đạt hoặc human check Đúng">
                       {NOT_APPROVED}
                     </span>

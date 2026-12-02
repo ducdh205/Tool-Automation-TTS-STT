@@ -200,7 +200,8 @@ export default function App() {
     setSel2((s) => prune(s, new Set(items.filter(step2Selectable).map((i) => i.id))));
   }, [items]);
 
-  const step2Ready = items.some(step2Selectable);
+  // The tab opens once any row has audio, so earlier runs stay reachable; running needs approved rows (readyCount).
+  const step2Ready = items.some(step2Listed);
   useEffect(() => {
     if (section === "step2" && !step2Ready && items.length > 0) setSection("step1");
   }, [section, step2Ready, items.length]);

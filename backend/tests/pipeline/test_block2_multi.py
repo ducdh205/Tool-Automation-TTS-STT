@@ -277,8 +277,8 @@ async def test_fast_lane_starts_later(env, fast_poll):
         assert spk.times[i] - fast.mic_on[i] < 0.1
 
 
-async def test_lanes_with_different_audio_do_not_share_a_playback(env, tmp_path):
-    """After "Sinh lại", one run may hold another WAV for the same sentence: play each its own."""
+async def test_lane_holding_stale_audio_skips_that_sentence(env, tmp_path):
+    """After "Sinh lại", one run may hold another WAV than Block 1 approves now: that lane skips the sentence."""
     import sqlite3
 
     store, a, b, settings = env
@@ -290,5 +290,4 @@ async def test_lanes_with_different_audio_do_not_share_a_playback(env, tmp_path)
         c.execute("UPDATE app_results SET audio_snap=? WHERE id=?", (str(other), row_b["id"]))
     att = scripted_attempt({}, "x")
     await go(store, [Lane(a, object()), Lane(b, object())], settings, att)
-    assert att.calls[:2] == [(w[0], (a,)), ("other.wav", (b,))]
-    assert att.calls[2:] == [(w[1], (a, b)), (w[2], (a, b))]
+    assert att.calls == [(w[0], (a,)), (w[1], (a, b)), (w[2], (a, b))]
