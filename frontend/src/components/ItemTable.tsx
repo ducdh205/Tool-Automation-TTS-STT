@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, type AppResult, type HumanCheck, type Item, type WordOp } from "../api";
 import { formatPct, renderOps } from "../format";
-import { STATUS_CLASS, VERIFY_CLASS, canHumanCheck, humanCheckOf } from "../status";
+import { NOT_APPROVED, STATUS_CLASS, VERIFY_CLASS, canHumanCheck, humanCheckOf, step2Approved } from "../status";
 import { Icon } from "./Icon";
 
 const ROW_H = 34;
@@ -176,7 +176,7 @@ export function ItemTable({
         <span className="num hint" title={`MER: tỉ lệ lỗi theo từ, dùng để chấm. Đạt khi MER ≤ ngưỡng, vượt ngưỡng thì ${verdict}.\nCER (số nhỏ): lỗi theo ký tự, chỉ để tham khảo. CER thấp mà MER cao thường là sai dấu.`}>
           MER <small>CER</small>
         </span>
-        {app && <span className="hint" title="Kết quả verify audio ở Bước 1 (STT tham chiếu). Câu chưa verify hoặc không đạt vẫn được test trên app.">Verify</span>}
+        {app && <span className="hint" title="Kết quả verify audio ở Bước 1 (STT tham chiếu). Chỉ câu Đạt, hoặc human check Đúng, mới được test trên app.">Verify</span>}
         <span>Trạng thái</span>
         <span className="hint" title={`Người kiểm thử nghe lại câu ${verdict} rồi chốt Đúng / Sai. Ghi cạnh kết quả máy, có trong file Excel.`}>Human check</span>
         {!app && <span />}
@@ -189,13 +189,14 @@ export function ItemTable({
             const wer = app ? ar?.wer : it.wer;
             const cer = app ? ar?.cer : it.cer;
             const rewritten = !!it.text_tts && it.text_tts !== it.text_raw;
+            const locked = !!app && !step2Approved(it);
             return (
               <div
                 key={it.id}
                 data-row
                 data-index={vr.index}
                 ref={v.measureElement}
-                className={`row ${it.enabled ? "" : "disabled"}`}
+                className={`row ${it.enabled ? "" : "disabled"} ${locked ? "locked" : ""}`}
                 style={{ ...grid, position: "absolute", top: 0, left: 0, right: 0, minHeight: ROW_H, transform: `translateY(${vr.start}px)` }}
               >
                 <span>
@@ -231,7 +232,11 @@ export function ItemTable({
                   </span>
                 )}
                 <span>
-                  {app ? (
+                  {app && !ar && locked ? (
+                    <span className="badge st-skip" title="Bước 1 chưa duyệt câu này: cần Đạt hoặc human check Đúng">
+                      {NOT_APPROVED}
+                    </span>
+                  ) : app ? (
                     <span className={`badge ${STATUS_CLASS[ar?.status ?? ""] ?? ""}`} title={appTitle(ar)}>
                       {ar?.status ?? "—"}{ar?.history?.length ? ` ·${ar.history.length + 1}x` : ""}
                     </span>

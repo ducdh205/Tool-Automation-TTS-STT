@@ -4,7 +4,9 @@ import {
   type HumanCheck, type Item, type Job, type ProgressEvent, type Settings, type SttProvider, type TtsProvider,
 } from "./api";
 import { formatPct } from "./format";
-import { APP_STATUSES, HUMAN_PENDING, canHumanCheck, humanCheckOf, passRate, withHumanCheck } from "./status";
+import {
+  APP_STATUSES, HUMAN_PENDING, NOT_APPROVED, canHumanCheck, humanCheckOf, passRate, step2Approved, withHumanCheck,
+} from "./status";
 import { classifyEvent } from "./events";
 import { AppRunPanel } from "./components/AppRunPanel";
 import { connectEvents } from "./ws";
@@ -36,9 +38,9 @@ function countBy<T>(rows: Iterable<T>, key: (r: T) => string | undefined): Recor
 const step1Selectable = (it: Item) => !!it.enabled && !!it.text_tts;
 /** A set's voice for the header: Vbee sets store codes, shown by their recorded names. */
 const voiceName = (s: AudioSet, voice: string | null | undefined) => (voice ? s.voice_names?.[voice] ?? voice : "mặc định");
-// Step 2 tests every row with audio, verified or not; the verify result is shown beside it.
+// Step 2 lists every row with audio; only rows Block 1 approved (Đạt, or human check Đúng) can be picked.
 const step2Listed = (it: Item) => !!it.audio_path && it.status !== "Không áp dụng";
-const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled;
+const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled && step2Approved(it);
 
 export default function App() {
   const [section, setSection] = useState<Section>("step1");
@@ -249,14 +251,19 @@ export default function App() {
     if (appMode && !ar) return false;
     return canHumanCheck(it, ar) && !humanCheckOf(it, ar);
   }, [appMode, appResults]);
+  const matchesFilter = useCallback((it: Item) => {
+    if (filter === "all") return true;
+    if (filter === HUMAN_PENDING) return awaitsHumanCheck(it);
+    if (filter === NOT_APPROVED) return appMode && !step2Approved(it);
+    return statusOf(it) === filter;
+  }, [filter, appMode, awaitsHumanCheck, statusOf]);
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((it) =>
-      (!appMode || step2Listed(it)) &&
-      (filter === "all" || (filter === HUMAN_PENDING ? awaitsHumanCheck(it) : statusOf(it) === filter)) &&
+      (!appMode || step2Listed(it)) && matchesFilter(it) &&
       (!q || it.text_raw.toLowerCase().includes(q) || it.tc_id.toLowerCase().includes(q) ||
         (it.text_tts ?? "").toLowerCase().includes(q)));
-  }, [items, filter, search, appMode, statusOf, awaitsHumanCheck]);
+  }, [items, search, appMode, matchesFilter]);
   const selection = appMode ? sel2 : sel1;
   const setSelection = appMode ? setSel2 : setSel1;
   const isSelectable = appMode ? step2Selectable : step1Selectable;
@@ -453,6 +460,7 @@ export default function App() {
   const readyCount = items.filter(step2Selectable).length;
   const summary = appMode ? countBy(listedItems, (it) => appResults.get(it.id)?.status) : countBy(items, (it) => it.status);
   summary[HUMAN_PENDING] = (appMode ? listedItems : items).filter(awaitsHumanCheck).length;
+  if (appMode) summary[NOT_APPROVED] = listedItems.filter((it) => !step2Approved(it)).length;
   const total = appMode ? listedItems.length : items.length;
 
   // Headline numbers next to the title: what the user checks after every run.
@@ -536,7 +544,7 @@ export default function App() {
           jobs={jobs}
           blocked={appMode ? block2Blocked : block1Blocked}
           regenBlocked={regenBlocked}
-          statuses={[...(appMode ? APP_STATUSES : STATUSES), HUMAN_PENDING]}
+          statuses={appMode ? [...APP_STATUSES, HUMAN_PENDING, NOT_APPROVED] : [...STATUSES, HUMAN_PENDING]}
           summary={summary}
           total={total}
           filter={filter}

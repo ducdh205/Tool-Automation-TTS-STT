@@ -261,7 +261,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; height: 34px; background: var(--panel-2); }
 .row.head small { font-weight: 400; margin-left: 2px; }
 .row:not(.head):hover { background: var(--row-hover); }
-.row.disabled { opacity: .55; }
+.row.disabled, .row.locked { opacity: .55; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .cer { margin-left: 6px; font-size: 11px; display: inline-block; min-width: 30px; }
 .cell-tc { display: flex; align-items: baseline; gap: 3px; }

@@ -190,6 +190,20 @@ describe("app mode is read-only (review2 #6)", () => {
     expect(screen.getByTitle("Verify audio: Không đạt").className).toContain("st-fail");
     expect(screen.getByTitle("Verify audio: Chưa").className).toContain("st-pending");
   });
+
+  it("locks and labels step 2 rows Block 1 has not approved", () => {
+    const rows = [
+      makeItem(0, { audio_path: "a.wav", status: "Đạt", verify: "Đạt" }),
+      makeItem(1, { audio_path: "b.wav", status: "Cần nghe lại", verify: "Cần nghe lại", human_check: "Sai" }),
+    ];
+    render(<ItemTable items={rows} onPatch={() => {}} app={new Map()} />);
+    const ok = screen.getByText("TC-0").closest("[data-row]") as HTMLElement;
+    const locked = screen.getByText("TC-1").closest("[data-row]") as HTMLElement;
+    expect(locked.className).toContain("locked");
+    expect(locked.textContent).toContain("Chưa qua bước 1");
+    expect(ok.className).not.toContain("locked");
+    expect(ok.textContent).not.toContain("Chưa qua bước 1");
+  });
 });
 
 describe("human check", () => {

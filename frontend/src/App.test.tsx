@@ -244,3 +244,38 @@ it("saves a human check and filters the wrong rows nobody checked yet", async ()
   expect(screen.getByText("TC-2")).toBeTruthy();
   expect(screen.queryByText("TC-3")).toBeNull();
 });
+
+it("step 2 locks the rows Block 1 has not approved and filters them", async () => {
+  const mkSet = { id: 2, name: "Bộ B", source_file: "f.xlsx", sheets: ["S1"], voice: null, created_at: "",
+    summary: { "Cần nghe lại": 1, "Đạt": 1 } };
+  const row = (i: number, status: Item["status"], human_check: Item["human_check"] = null): Item => ({
+    id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
+    speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
+    enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 0, cer: 0, ops: [], error: null,
+    verify: status === "Đạt" ? "Đạt" : "Cần nghe lại", human_check,
+  });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  vi.spyOn(api, "items").mockResolvedValue([row(0, "Đạt"), row(1, "Cần nghe lại", "Sai")]);
+
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1200, height: 600 } as DOMRect);
+  render(<App />);
+  await screen.findByText("TC-1");
+  fireEvent.click(screen.getByText("Bước 2 — Test app"));
+  await waitFor(() => expect((screen.getByLabelText("Chọn TC-1") as HTMLInputElement).disabled).toBe(true));
+  expect((screen.getByLabelText("Chọn TC-0") as HTMLInputElement).disabled).toBe(false);
+
+  const chip = screen.getByRole("button", { name: /Chưa qua bước 1/ });
+  expect(chip.textContent).toContain("1");
+  fireEvent.click(chip);
+  await waitFor(() => expect(screen.queryByText("TC-0")).toBeNull());
+  expect(screen.getByText("TC-1")).toBeTruthy();
+});

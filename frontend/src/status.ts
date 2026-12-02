@@ -16,6 +16,14 @@ export const APP_STATUSES: AppStatus[] = ["Chờ", "Đúng", "Sai", "Lỗi thao 
 /** Filter chip for the wrong cases nobody has listened to yet. */
 export const HUMAN_PENDING = "Chưa human check";
 
+/** Filter chip and label for step 2 rows Block 1 has not approved yet. */
+export const NOT_APPROVED = "Chưa qua bước 1";
+
+/** Block 1 approved the row for step 2: verify passed, or a person listened and said Đúng. */
+export function step2Approved(it: Item): boolean {
+  return it.status === "Đạt" || it.human_check === "Đúng";
+}
+
 /** A person may confirm or overturn only a failed verdict: the app's in step 2 (`ar` given), else Block 1's. */
 export function canHumanCheck(it: Item, ar?: AppResult): boolean {
   if (ar) return ar.status === "Sai";

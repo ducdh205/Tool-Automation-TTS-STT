@@ -1,4 +1,4 @@
-import { canHumanCheck, humanCheckOf, withHumanCheck } from "./status";
+import { canHumanCheck, humanCheckOf, step2Approved, withHumanCheck } from "./status";
 import type { AppResult, Item } from "./api";
 
 const item = (status: Item["status"], human_check: Item["human_check"] = null) => ({ status, human_check }) as Item;
@@ -27,4 +27,11 @@ it("applies a human check answer only to the run still shown", () => {
   expect(withHumanCheck(shown, r(1, "Đúng"), 2)).toBe(shown); // answer of a run switched away from
   expect(withHumanCheck(shown, r(2, "Đúng"), 2).get(1)?.human_check).toBe("Đúng");
   expect(shown.get(1)?.human_check).toBe(null);
+});
+
+it("only rows Block 1 approved go to step 2", () => {
+  expect(step2Approved(item("Đạt"))).toBe(true);
+  expect(step2Approved(item("Audio không đạt", "Đúng"))).toBe(true);
+  expect(step2Approved(item("Cần nghe lại", "Sai"))).toBe(false);
+  expect(step2Approved(item("Đã sinh audio"))).toBe(false);
 });
