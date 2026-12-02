@@ -13,6 +13,7 @@ from typing import Literal
 import jiwer
 
 from tts_stt_tool.compare.normalize import normalize
+from tts_stt_tool.compare.rules import Rules
 
 # A sentence this short gives STT no context ("Tắt sync", "Bật ion"): a miss there is often the STT
 # guessing wrong on clear audio, so Block 1 asks a person to listen instead of rejecting the audio.
@@ -63,10 +64,10 @@ def _align(ref_words: list[str], hyp_words: list[str]) -> list[WordOp]:
     return ops
 
 
-def compare(ref: str, hyp: str, wer_threshold: float = 0.0) -> CompareResult:
-    """Score ``hyp`` against ``ref``. ``correct`` is ``mer <= wer_threshold``."""
-    ref_norm = normalize(ref)
-    hyp_norm = normalize(hyp)
+def compare(ref: str, hyp: str, wer_threshold: float = 0.0, rules: Rules | None = None) -> CompareResult:
+    """Score ``hyp`` against ``ref``. ``correct`` is ``mer <= wer_threshold``; ``rules`` only for Round 2."""
+    ref_norm = normalize(ref, rules)
+    hyp_norm = normalize(hyp, rules)
     if not ref_norm:
         raise ValueError("reference text is empty after normalization")
     ref_words = ref_norm.split()
