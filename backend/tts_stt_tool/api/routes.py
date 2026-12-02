@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 
 from tts_stt_tool.api.app import AppContext
+from tts_stt_tool.compare.rules import RulesError, load_rules, parse_rules, rules_to_json, save_rules
 from tts_stt_tool.config import active_voices, public_settings, save_settings
 from tts_stt_tool.device.adb import KEYS, AdbError
 from tts_stt_tool.device.goios import GoIosError
@@ -30,6 +31,7 @@ from tts_stt_tool.jobs.runner import JobBusyError
 from tts_stt_tool.jobs.runner import Lane as JobLane
 from tts_stt_tool.pipeline.block1 import run_generate, run_verify
 from tts_stt_tool.pipeline.block2 import Lane, run_block2_multi
+from tts_stt_tool.pipeline.rounds import rescore
 from tts_stt_tool import providers
 from tts_stt_tool.report.audio_set_zip import PackError, build_audio_set_zip, import_audio_set_zip, pack_name
 from tts_stt_tool.report.device_label import device_tag
@@ -188,9 +190,13 @@ async def import_audio_set(request: Request, file: UploadFile) -> dict[str, int]
     try:
         tmp.write_bytes(await file.read())
         try:
-            return await asyncio.to_thread(import_audio_set_zip, ctx.store, tmp, ctx.cache.root)
+            out = await asyncio.to_thread(import_audio_set_zip, ctx.store, tmp, ctx.cache.root)
         except PackError as e:
             raise HTTPException(422, str(e)) from e
+        # the zip's scores come from another machine (or from before Round 2): score both rounds here
+        await asyncio.to_thread(rescore, ctx.store, load_rules(ctx.settings.data_dir), ctx.settings.wer_threshold,
+                                round1=True, audio_set_id=out["id"])
+        return out
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -541,6 +547,9 @@ _READ_ONLY_SETTINGS = {"tts_device", "tts_provider", "stt_provider", "vbee_token
 @router.put("/settings")
 def put_settings(request: Request, body: SettingsIn) -> dict[str, Any]:
     ctx = ctx_of(request)
+    new_threshold = body.wer_threshold != ctx.settings.wer_threshold
+    if new_threshold:
+        _require_no_block1_job(ctx, "đổi ngưỡng MER")
     skip = _READ_ONLY_SETTINGS | ({"app_wer_threshold"} if body.app_wer_threshold is None else set())
     for k, v in body.model_dump(exclude=skip).items():
         if k in ("vbee_app_id", "vbee_token") and not v:  # the page never holds the token: blank keeps it
@@ -555,7 +564,57 @@ def put_settings(request: Request, body: SettingsIn) -> dict[str, Any]:
             engine.port = ctx.settings.wyoming_port
         if hasattr(engine, "timeout_s"):
             engine.timeout_s = ctx.settings.stt_timeout_s
+    if new_threshold:  # both rounds share the threshold, so their gap is only the rules
+        rescore(ctx.store, load_rules(ctx.settings.data_dir), ctx.settings.wer_threshold, round1=True)
     return public_settings(ctx.settings)
+
+
+# -- rules (Round 2) -------------------------------------------------------------
+
+
+def _require_no_block1_job(ctx: AppContext, what: str) -> None:
+    """409 while Block 1 runs: a verify writes the scores a rescore would rewrite."""
+    job = next((j for j in ctx.runner.jobs() if j["lane"] == "block1"), None)
+    if job is not None:
+        raise HTTPException(409, f"Đang chạy: {job['name']} — chờ job Bước 1 xong rồi {what}")
+
+
+@router.get("/rules")
+def get_rules(request: Request) -> dict[str, Any]:
+    return rules_to_json(load_rules(ctx_of(request).settings.data_dir))
+
+
+class RulesIn(BaseModel):
+    equivalents: dict[str, Any] = {}
+    ignore: list[Any] = []
+
+
+@router.put("/rules")
+def put_rules(request: Request, body: RulesIn) -> dict[str, Any]:
+    """Save the Round 2 rules and score Round 2 of every verified row again."""
+    ctx = ctx_of(request)
+    _require_no_block1_job(ctx, "lưu rules")
+    try:
+        rules = parse_rules(body.model_dump())
+    except RulesError as e:
+        raise HTTPException(422, {"errors": e.errors}) from e
+    save_rules(ctx.settings.data_dir, rules)
+    changed = rescore(ctx.store, rules, ctx.settings.wer_threshold, round1=False)
+    return {"rules": rules_to_json(rules), "changed": changed}
+
+
+class Step2RoundIn(BaseModel):
+    round: Literal[1, 2]
+
+
+@router.put("/audio-sets/{set_id}/step2-round")
+def put_step2_round(request: Request, set_id: int, body: Step2RoundIn) -> dict[str, Any]:
+    """Which Block 1 round approves rows for Block 2 (a running test picks it up from its next row)."""
+    ctx = ctx_of(request)
+    if not ctx.store.set_step2_round(set_id, body.round):
+        raise HTTPException(404, "Không tìm thấy bộ audio")
+    s = ctx.store.get_audio_set(set_id)
+    return {**s, "summary": ctx.store.summary(set_id)}
 
 
 async def _available_voices(ctx: AppContext) -> list[VoiceInfo]:
@@ -957,8 +1016,9 @@ async def create_app_run(request: Request, set_id: int, body: AppRunIn) -> dict[
     if not ctx.store.count_with_audio(set_id):
         raise HTTPException(422, "Bộ audio chưa có câu nào có audio — sinh audio ở Khối 1 trước")
     if not ctx.store.count_approved(set_id):
-        raise HTTPException(422, "Chưa có câu nào qua Bước 1 (Đạt hoặc human check Đúng)"
-                                 " — verify hoặc human check ở Bước 1 trước")
+        n = (ctx.store.get_audio_set(set_id) or {}).get("step2_round", 2)
+        raise HTTPException(422, f"Chưa có câu nào qua Bước 1 ở Round {n} (Đạt hoặc human check Đúng)"
+                                 " — verify, đổi round hoặc human check ở Bước 1 trước")
     serials = [body.serial] + ([body.serial2] if body.serial2 else [])
     runs: list[tuple[int, str]] = []
     for serial in serials:
