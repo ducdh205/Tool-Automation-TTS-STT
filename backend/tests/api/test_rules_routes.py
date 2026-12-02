@@ -112,3 +112,17 @@ def test_import_zip_rescores(client, tmp_path):
     new_id = import_set_zip(client, data).json()["id"]
     after = long_row(client, new_id)
     assert after["status"] == "Audio không đạt" and after["r2_status"] == "Đạt"
+
+
+def test_broken_rules_file_reported_and_fixable(client, tmp_path):
+    (tmp_path / "rules.json").write_text("{ broken", encoding="utf-8")
+    r = client.get("/api/rules").json()
+    assert r["equivalents"]["nha"] == "nhé"  # defaults in use
+    assert "rules.json lỗi" in r["error"]
+    set_id = create_set(client, tmp_path)
+    verify_all(client, set_id)  # verify still runs
+    assert {i["status"] for i in items(client, set_id)} <= {"Đạt", "Không áp dụng"}
+    s = client.get("/api/settings").json()
+    assert client.put("/api/settings", json={**s, "wer_threshold": 0.2}).status_code == 200
+    assert client.put("/api/rules", json={"equivalents": {}, "ignore": ["ạ"]}).status_code == 200
+    assert "error" not in client.get("/api/rules").json()

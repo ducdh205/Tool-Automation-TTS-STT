@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 
 from tts_stt_tool.api.app import AppContext
-from tts_stt_tool.compare.rules import RulesError, load_rules, parse_rules, rules_to_json, save_rules
+from tts_stt_tool.compare.rules import RulesError, load_rules, parse_rules, rules_problem, rules_to_json, save_rules
 from tts_stt_tool.config import active_voices, public_settings, save_settings
 from tts_stt_tool.device.adb import KEYS, AdbError
 from tts_stt_tool.device.goios import GoIosError
@@ -581,7 +581,10 @@ def _require_no_block1_job(ctx: AppContext, what: str) -> None:
 
 @router.get("/rules")
 def get_rules(request: Request) -> dict[str, Any]:
-    return rules_to_json(load_rules(ctx_of(request).settings.data_dir))
+    """The rules in use; ``error`` when the user's file is broken (the defaults are used until it is saved again)."""
+    data_dir = ctx_of(request).settings.data_dir
+    problem = rules_problem(data_dir)
+    return {**rules_to_json(load_rules(data_dir)), **({"error": problem} if problem else {})}
 
 
 class RulesIn(BaseModel):

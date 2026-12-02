@@ -3,7 +3,9 @@ import json
 import pytest
 
 from tts_stt_tool.compare.normalize import normalize
-from tts_stt_tool.compare.rules import Rules, RulesError, load_rules, parse_rules, rules_to_json, save_rules
+from tts_stt_tool.compare.rules import (
+    Rules, RulesError, load_rules, parse_rules, rules_problem, rules_to_json, save_rules,
+)
 from tts_stt_tool.compare.score import compare
 
 
@@ -41,7 +43,7 @@ def test_old_tone_key_matches_new_tone_text():
     {"equivalents": {"": "x"}},
     {"equivalents": {"a": "a"}},
     {"equivalents": {"a": ""}},
-    {"equivalents": {"ạ!": "x"}},
+    {"equivalents": {"!!": "x"}},
     {"ignore": ["  "]},
     {"equivalents": {"nha": "nhé"}, "ignore": ["nha"]},
     {"equivalents": {"Nha": "nhé", "nha": "nhá"}},
@@ -82,3 +84,39 @@ def test_rules_to_json_sorted():
 def test_compare_rules_param():
     assert not compare("mở nhạc nhé", "mở nhạc nha").correct
     assert compare("mở nhạc nhé", "mở nhạc nha", rules=Rules({"nha": "nhé"}, ())).correct
+
+
+# -- final review fixes ----------------------------------------------------------
+
+
+def test_rules_match_units_stuck_to_numbers_and_hyphenated_words():
+    r = parse_rules({"equivalents": {"km": "ki lô mét", "wi-fi": "oai phai"}})
+    assert normalize("đi 50km", r) == normalize("đi năm mươi ki lô mét")
+    assert normalize("Bật Wi-Fi", r) == "bật oai phai"
+    assert normalize("bật wi  fi", r) == "bật oai phai"
+
+
+def test_multi_word_ignore_across_double_spaces():
+    assert normalize("làm  ơn mở nhạc", parse_rules({"ignore": ["làm ơn"]})) == "mở nhạc"
+
+
+def test_punctuation_in_a_key_is_ignored_like_in_text():
+    assert parse_rules({"ignore": ["ạ!"]}).ignore == ("ạ",)
+
+
+def test_equivalent_order_does_not_depend_on_input_order():
+    a = normalize("a", Rules({"b": "c", "a": "b"}, ()))
+    b = normalize("a", Rules({"a": "b", "b": "c"}, ()))
+    assert a == b
+
+
+def test_broken_user_file_falls_back_to_defaults(tmp_path):
+    (tmp_path / "rules.json").write_text("{ not json", encoding="utf-8")
+    r = load_rules(tmp_path)
+    assert r.equivalents["nha"] == "nhé"
+    assert rules_problem(tmp_path)
+    (tmp_path / "rules.json").write_text('{"equivalents": {"a": "a"}}', encoding="utf-8")
+    assert load_rules(tmp_path).equivalents["nha"] == "nhé"
+    assert "giống nhau" in rules_problem(tmp_path)
+    save_rules(tmp_path, Rules({}, ("ạ",)))
+    assert rules_problem(tmp_path) is None

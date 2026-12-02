@@ -453,11 +453,14 @@ class Store:
                                   (ItemStatus.PENDING.value, ItemStatus.ERROR.value))
 
     def items_for_regenerate(self, audio_set_id: int, item_ids: list[int] | None) -> list[dict[str, Any]]:
-        """Rows with audio; without a selection only the ones whose audio failed verification."""
+        """Rows with audio; without a selection only the ones the set's round failed ("Audio không đạt"),
+        leaving out audio a person approved (human check Đúng)."""
         if item_ids is not None:
             return self._select_items(audio_set_id, item_ids, "audio_path IS NOT NULL")
-        return self._select_items(audio_set_id, None, "audio_path IS NOT NULL AND status=?",
-                                  (ItemStatus.AUDIO_FAILED.value,))
+        return self._select_items(
+            audio_set_id, None,
+            f"audio_path IS NOT NULL AND {_ROUND_STATUS}=? AND (human_check IS NULL OR human_check<>?)",
+            (ItemStatus.AUDIO_FAILED.value, "Đúng"))
 
     def items_for_verify(self, audio_set_id: int, item_ids: list[int] | None) -> list[dict[str, Any]]:
         """Rows with audio; without a selection only the ones not verified yet (or whose STT failed)."""

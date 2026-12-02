@@ -178,3 +178,13 @@ def test_rounds_migrated_flag(tmp_path):
     assert store.rounds_migrated() is False
     store.mark_rounds_migrated()
     assert Store(tmp_path / "t.db").rounds_migrated() is True
+
+
+def test_regenerate_all_failed_follows_round_and_skips_approved(env):
+    store, set_id, a, b = env  # A: R1 fail / R2 pass, B: R1 pass / R2 fail
+    ids = lambda: {r["id"] for r in store.items_for_regenerate(set_id, None)}  # noqa: E731
+    assert ids() == {b}
+    store.set_step2_round(set_id, 1)
+    assert ids() == {a}
+    store.set_item_human_check(a, "Đúng")  # a person approved A's audio: keep it
+    assert ids() == set()

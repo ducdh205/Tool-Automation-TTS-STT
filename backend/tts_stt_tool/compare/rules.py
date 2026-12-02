@@ -6,19 +6,18 @@ Round 1 and Block 2 score without them; only Round 2 passes them to ``normalize`
 from __future__ import annotations
 
 import json
-import re
-import unicodedata
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tts_stt_tool.compare.normalize import fix_old_tones
+from tts_stt_tool.compare.normalize import normalize
 
+_LOG = logging.getLogger(__name__)
 RULES_FILE = "rules.json"
 DEFAULT_RULES_PATH = Path(__file__).with_name("rules.json")
 GUIDE = ("equivalents: từ trái được đổi thành từ phải trước khi so sánh. ignore: từ/cụm từ bị bỏ khỏi cả câu gốc"
          " và câu STT. Không phân biệt hoa thường, chỉ khớp nguyên từ. Chỉ áp ở Round 2.")
-_WORDS = re.compile(r"[^\W_]+(?: [^\W_]+)*")
 
 
 @dataclass(frozen=True)
@@ -38,21 +37,21 @@ class RulesError(ValueError):
 
 
 def canonical(word: str) -> str:
-    """Lower case, NFC, one tone convention, single spaces: how ``normalize`` sees the text."""
-    s = fix_old_tones(unicodedata.normalize("NFC", word).lower())
-    return " ".join(s.split())
+    """A rule word as ``normalize`` leaves the text it is matched against: lower case, one tone convention,
+    numbers read out, punctuation dropped ("Wi-Fi" → "wi fi", "24h" → "hai mươi tư giờ")."""
+    return normalize(word)
 
 
 def _word(raw: Any, where: str, errors: list[str]) -> str | None:
     if not isinstance(raw, str):
         errors.append(f"{where}: phải là chữ, không phải {json.dumps(raw, ensure_ascii=False)}")
         return None
-    w = canonical(raw)
-    if not w:
+    if not raw.strip():
         errors.append(f"{where}: không được để trống")
         return None
-    if not _WORDS.fullmatch(w):
-        errors.append(f"{where} \"{raw.strip()}\": chỉ được gồm chữ, số và khoảng trắng")
+    w = canonical(raw)
+    if not w:
+        errors.append(f"{where} \"{raw.strip()}\": phải có chữ hoặc số")
         return None
     return w
 
@@ -111,9 +110,31 @@ def save_rules(data_dir: Path, rules: Rules) -> None:
     tmp.replace(path)
 
 
-def load_rules(data_dir: Path) -> Rules:
-    """The user's rules; the first time, a copy of the bundled defaults."""
+def _defaults() -> Rules:
+    return parse_rules(json.loads(DEFAULT_RULES_PATH.read_text(encoding="utf-8")))
+
+
+def _read(data_dir: Path) -> Rules:
+    """The user's file as is (raises on a broken one); created from the bundled defaults the first time."""
     path = data_dir / RULES_FILE
     if not path.is_file():
-        save_rules(data_dir, parse_rules(json.loads(DEFAULT_RULES_PATH.read_text(encoding="utf-8"))))
+        save_rules(data_dir, _defaults())
     return parse_rules(json.loads(path.read_text(encoding="utf-8-sig")))
+
+
+def rules_problem(data_dir: Path) -> str | None:
+    """Why the user's rules.json cannot be used (hand-edited into broken JSON or invalid rules), else None."""
+    try:
+        _read(data_dir)
+    except (ValueError, OSError) as e:  # JSONDecodeError and RulesError are ValueErrors
+        return f"File rules.json lỗi ({e}) — đang dùng rules mặc định; lưu rules trong popup để ghi đè file"
+    return None
+
+
+def load_rules(data_dir: Path) -> Rules:
+    """The user's rules; a broken file falls back to the bundled defaults so verify, reports and startup still run."""
+    try:
+        return _read(data_dir)
+    except (ValueError, OSError) as e:
+        _LOG.warning("rules.json unusable, using the defaults: %s", e)
+        return _defaults()

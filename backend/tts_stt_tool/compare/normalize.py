@@ -41,7 +41,7 @@ def _whole(word: str) -> re.Pattern[str]:
 @lru_cache(maxsize=8)
 def _compiled(equivalents: tuple[tuple[str, str], ...], ignore: tuple[str, ...]) -> list[tuple[re.Pattern[str], str]]:
     """Round 2 substitutions in order: equivalents (longest key first), then ignored words (removed)."""
-    eq = [(_whole(k), v) for k, v in sorted(equivalents, key=lambda kv: -len(kv[0]))]
+    eq = [(_whole(k), v) for k, v in sorted(equivalents, key=lambda kv: (-len(kv[0]), kv[0]))]  # fixed order
     return eq + [(_whole(w), " ") for w in sorted(ignore, key=len, reverse=True)]
 
 
@@ -81,9 +81,6 @@ def normalize(text: str, rules: Rules | None = None) -> str:
     """Canonical words for scoring; ``rules`` (Round 2 only) swap equivalent words and drop ignored ones."""
     s = unicodedata.normalize("NFC", text).lower()
     s = fix_old_tones(s)
-    if rules is not None:
-        for pattern, value in _compiled(tuple(rules.equivalents.items()), rules.ignore):
-            s = pattern.sub(value, s)
     s = _CLOCK.sub(r"\1 giờ \2", s)
     s = _THOUSANDS.sub(lambda m: m.group(0).replace(".", ""), s)
     s = _DECIMAL.sub(r"\1 phẩy \2", s)
@@ -92,4 +89,10 @@ def normalize(text: str, rules: Rules | None = None) -> str:
     s = _HOUR.sub(r"\1 giờ", s)
     s = _NUMBER.sub(_number_words, s)
     s = _NON_WORD.sub(" ", s)
-    return " ".join(_fold_number_variants(s.split()))
+    s = " ".join(_fold_number_variants(s.split()))
+    if rules is not None:
+        # on the finished words: "50km" is "năm mươi km" and "Wi-Fi" is "wi fi" by now, as the rule keys are
+        for pattern, value in _compiled(tuple(rules.equivalents.items()), rules.ignore):
+            s = pattern.sub(value, s)
+        s = " ".join(s.split())
+    return s
