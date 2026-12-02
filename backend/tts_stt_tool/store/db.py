@@ -7,6 +7,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -65,7 +66,8 @@ CREATE TABLE IF NOT EXISTS audio_sets (
     voice_nam TEXT,
     created_at TEXT NOT NULL,
     source_path TEXT,
-    header_row INTEGER
+    header_row INTEGER,
+    step2_round INTEGER NOT NULL DEFAULT 2  -- which Block 1 round approves rows for Block 2
 );
 CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY,
@@ -79,7 +81,9 @@ CREATE TABLE IF NOT EXISTS items (
     ref_text TEXT, wer REAL, cer REAL, ops_json TEXT, error TEXT,
     updated_at TEXT,
     form_json TEXT,
-    human_check TEXT  -- a person's "Đúng"/"Sai" on a row the STT check failed; cleared when that result changes
+    human_check TEXT,  -- a person's "Đúng"/"Sai" on a row the STT check failed; cleared when that result changes
+    -- Round 2: the Round 1 STT text scored again with the user's rules (equivalent / ignored words)
+    r2_wer REAL, r2_cer REAL, r2_ops_json TEXT, r2_status TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_items_set ON items(audio_set_id, id);
 CREATE TABLE IF NOT EXISTS app_runs (
@@ -120,11 +124,22 @@ _ATTEMPT_COLS = ("status, app_text, wer, cer, ops_json, error, log, screenshot_p
 HUMAN_CHECK_VALUES = ("Đúng", "Sai")
 HUMAN_CHECK_ITEM_STATUSES = (ItemStatus.AUDIO_FAILED.value, ItemStatus.NEEDS_REVIEW.value)
 HUMAN_CHECK_APP_STATUSES = (AppStatus.FAILED.value,)
+# rows with a verify verdict: the only ones whose scores can be computed again from the stored STT text
+VERDICT_STATUSES = (ItemStatus.PASSED.value, ItemStatus.AUDIO_FAILED.value, ItemStatus.NEEDS_REVIEW.value)
+
+
+def _round_status(alias: str) -> str:
+    """The Block 1 verdict of the round the row's set sends to Block 2 (Round 1 = status, Round 2 = r2_status)."""
+    return (f"(CASE WHEN (SELECT s.step2_round FROM audio_sets s WHERE s.id = {alias}.audio_set_id) = 1"
+            f" THEN {alias}.status ELSE {alias}.r2_status END)")
+
+
+_ROUND_STATUS = _round_status("items")
 
 _RESULT_SELECT = (
     # text/audio as they were when the run was created: later edits must not change what was tested
     "SELECT r.*, i.sheet, i.tc_id, i.turn, i.feature, i.priority, i.text_raw, i.source_row, i.speaker,"
-    " i.region, i.expected, i.status AS item_status, i.human_check AS item_human_check, i.audio_path AS item_audio,"
+    " i.region, i.expected, " + _round_status("i") + " AS item_status, i.human_check AS item_human_check, i.audio_path AS item_audio,"
     " COALESCE(r.text_tts_snap, i.text_tts) AS text_tts, COALESCE(r.audio_snap, i.audio_path) AS audio_path"
     " FROM app_results r JOIN items i ON i.id = r.item_id"
 )
@@ -133,17 +148,20 @@ _ITEM_COLUMNS = (
     "id", "audio_set_id", "sheet", "tc_id", "turn", "feature", "priority", "region", "speaker", "expected",
     "source_row", "text_raw", "text_tts", "skip_reason", "enabled", "status", "audio_path", "attempts",
     "ref_text", "wer", "cer", "ops_json", "error", "updated_at", "form_json", "human_check",
+    "r2_wer", "r2_cer", "r2_ops_json", "r2_status",
 )
 
+_R2_CLEAR = "r2_wer=NULL, r2_cer=NULL, r2_ops_json=NULL, r2_status=NULL"
 _RESET_SQL = (
-    "audio_path=NULL, attempts=0, ref_text=NULL, wer=NULL, cer=NULL, ops_json=NULL, error=NULL, human_check=NULL"
+    "audio_path=NULL, attempts=0, ref_text=NULL, wer=NULL, cer=NULL, ops_json=NULL, error=NULL, human_check=NULL, "
+    + _R2_CLEAR
 )
 
 
 # a row with audio: generated (verified or not), still enabled
 _HAS_AUDIO = "enabled=1 AND audio_path IS NOT NULL AND status<>?"
-# a row Block 1 approved for Block 2: verify passed, or a person listened and said Đúng
-_APPROVED = "(status=? OR human_check=?)"
+# a row Block 1 approved for Block 2: the set's round passed it, or a person listened and said Đúng
+_APPROVED = f"({_ROUND_STATUS}=? OR items.human_check=?)"
 _APPROVED_ARGS = (ItemStatus.PASSED.value, "Đúng")
 
 
@@ -151,9 +169,26 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+@dataclass
+class ScoreUpdate:
+    """New scores for a verified row, from its stored STT text (``ref_text`` guards against a newer verify)."""
+
+    item_id: int
+    ref_text: str
+    r1: tuple[CompareResult, ItemStatus] | None  # None: Round 1 unchanged
+    r2: CompareResult | None  # None with NEEDS_REVIEW: nothing left to compare after the rules
+    r2_status: ItemStatus
+
+
+def _ops_json(result: CompareResult | None) -> str | None:
+    return json.dumps(result.ops_as_dicts(), ensure_ascii=False) if result else None
+
+
 def _item_row(row: sqlite3.Row) -> dict[str, Any]:
     d = dict(row)
     d["ops"] = json.loads(d.pop("ops_json")) if d.get("ops_json") else []
+    if "r2_ops_json" in d:
+        d["r2_ops"] = json.loads(d.pop("r2_ops_json")) if d.get("r2_ops_json") else []
     d.pop("form_json", None)  # legacy column of the old 36-column form export, no longer read
     # an app result carries its item's Block 1 status as item_status; an item row has it as status
     d["verify"] = verify_status(d.pop("item_status") if "item_status" in d else d.get("status"))
@@ -170,7 +205,7 @@ class Store:
             c.executescript(SCHEMA)
             # databases created before these columns
             for table, added in (("app_results", ("text_tts_snap", "audio_snap", "screenshot_path", "human_check")),
-                                 ("items", ("form_json", "human_check")),
+                                 ("items", ("form_json", "human_check", "r2_ops_json", "r2_status")),
                                  ("app_attempts", ("human_check",)),
                                  ("audio_sets", ("voice_trung", "voice_nam", "voice_names", "tts_provider"))):
                 cols = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
@@ -178,9 +213,14 @@ class Store:
                     if col not in cols:
                         c.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
             cols = {r["name"] for r in c.execute("PRAGMA table_info(audio_sets)")}
-            for col, kind in (("source_path", "TEXT"), ("header_row", "INTEGER")):
+            for col, kind in (("source_path", "TEXT"), ("header_row", "INTEGER"),
+                              ("step2_round", "INTEGER NOT NULL DEFAULT 2")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE audio_sets ADD COLUMN {col} {kind}")
+            item_cols = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
+            for col in ("r2_wer", "r2_cer"):
+                if col not in item_cols:
+                    c.execute(f"ALTER TABLE items ADD COLUMN {col} REAL")
             run_cols = {r["name"] for r in c.execute("PRAGMA table_info(app_runs)")}
             if "wer_threshold" not in run_cols:
                 c.execute("ALTER TABLE app_runs ADD COLUMN wer_threshold REAL NOT NULL DEFAULT 0")
@@ -310,7 +350,7 @@ class Store:
             rows = c.execute("SELECT * FROM items WHERE audio_set_id=? ORDER BY id", (audio_set_id,)).fetchall()
         items = [{k: v for k, v in dict(r).items() if k not in ("id", "audio_set_id")} for r in rows]
         keys = ("name", "source_file", "sheets", "voice", "voice_trung", "voice_nam", "created_at",
-                "tts_provider", "voice_names")
+                "tts_provider", "voice_names", "step2_round")
         return {"audio_set": {k: meta[k] for k in keys}, "items": items}
 
     def import_audio_set(self, audio_set: dict[str, Any], items: list[dict[str, Any]]) -> int:
@@ -328,11 +368,12 @@ class Store:
                 name = f"{base} ({n})"
             cur = c.execute(
                 "INSERT INTO audio_sets(name, source_file, sheets_json, voice, voice_trung, voice_nam, created_at,"
-                " tts_provider, voice_names) VALUES (?,?,?,?,?,?,?,?,?)",
+                " tts_provider, voice_names, step2_round) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (name, audio_set.get("source_file") or "", json.dumps(audio_set.get("sheets") or [], ensure_ascii=False),
                  audio_set.get("voice"), audio_set.get("voice_trung"), audio_set.get("voice_nam"), _now(),
                  audio_set.get("tts_provider"),
-                 json.dumps(audio_set["voice_names"], ensure_ascii=False) if audio_set.get("voice_names") else None),
+                 json.dumps(audio_set["voice_names"], ensure_ascii=False) if audio_set.get("voice_names") else None,
+                 1 if audio_set.get("step2_round") == 1 else 2),
             )
             set_id = int(cur.lastrowid)
             now = _now()
@@ -447,21 +488,26 @@ class Store:
         with self._conn() as c:
             cur = c.execute(
                 "UPDATE items SET audio_path=?, attempts=?, status=?, error=NULL, ref_text=NULL, wer=NULL, cer=NULL,"
-                " ops_json=NULL, human_check=NULL, updated_at=? WHERE id=?" + where,
+                f" ops_json=NULL, human_check=NULL, {_R2_CLEAR}, updated_at=? WHERE id=?" + where,
                 (audio_path, attempts, ItemStatus.GENERATED.value, _now(), item_id, *args),
             )
             return cur.rowcount > 0
 
     def record_verify(
-        self, item_id: int, ref_text: str, result: CompareResult, status: ItemStatus, text_tts: str | None = None
+        self, item_id: int, ref_text: str, result: CompareResult, status: ItemStatus, text_tts: str | None = None,
+        *, r2: CompareResult | None = None, r2_status: ItemStatus | None = None,
     ) -> bool:
+        """Both rounds of a verify; without ``r2_status`` Round 2 equals Round 1 (as with no rules)."""
+        if r2_status is None:
+            r2, r2_status = result, status
         where, args = self._guard(text_tts)
         with self._conn() as c:
             cur = c.execute(
                 "UPDATE items SET ref_text=?, wer=?, cer=?, ops_json=?, status=?, error=NULL, human_check=NULL,"
-                " updated_at=? WHERE id=?" + where,
-                (ref_text, result.wer, result.cer, json.dumps(result.ops_as_dicts(), ensure_ascii=False),
-                 status.value, _now(), item_id, *args),
+                " r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?, updated_at=? WHERE id=?" + where,
+                (ref_text, result.wer, result.cer, _ops_json(result), status.value,
+                 r2.wer if r2 else None, r2.cer if r2 else None, _ops_json(r2),
+                 r2_status.value if r2_status else None, _now(), item_id, *args),
             )
             return cur.rowcount > 0
 
@@ -469,17 +515,19 @@ class Store:
         where, args = self._guard(text_tts)
         with self._conn() as c:
             cur = c.execute(
-                "UPDATE items SET status=?, error=?, human_check=NULL, updated_at=? WHERE id=?" + where,
+                f"UPDATE items SET status=?, error=?, human_check=NULL, {_R2_CLEAR}, updated_at=? WHERE id=?" + where,
                 (ItemStatus.ERROR.value, msg, _now(), item_id, *args),
             )
             return cur.rowcount > 0
 
     def set_item_human_check(self, item_id: int, value: str | None) -> bool:
-        """A person's verdict on a row the STT check failed; False when the row is missing or did not fail."""
+        """A person's verdict on a row the set's round failed (or one already judged, so it can be changed);
+        False when the row is missing or that round passed it."""
         marks = ",".join("?" * len(HUMAN_CHECK_ITEM_STATUSES))
         with self._conn() as c:
             return c.execute(
-                f"UPDATE items SET human_check=? WHERE id=? AND status IN ({marks})",
+                f"UPDATE items SET human_check=? WHERE id=?"
+                f" AND ({_ROUND_STATUS} IN ({marks}) OR human_check IS NOT NULL)",
                 (value, item_id, *HUMAN_CHECK_ITEM_STATUSES),
             ).rowcount > 0
 
@@ -491,6 +539,54 @@ class Store:
                 f"UPDATE app_results SET human_check=? WHERE id=? AND status IN ({marks})",
                 (value, result_id, *HUMAN_CHECK_APP_STATUSES),
             ).rowcount > 0
+
+    # -- rounds ------------------------------------------------------------
+    def set_step2_round(self, audio_set_id: int, round_: int) -> bool:
+        with self._conn() as c:
+            return c.execute("UPDATE audio_sets SET step2_round=? WHERE id=?", (round_, audio_set_id)).rowcount > 0
+
+    def verified_items(self, audio_set_id: int | None = None) -> list[dict[str, Any]]:
+        """Rows with a verify verdict and their STT text (all sets without ``audio_set_id``)."""
+        marks = ",".join("?" * len(VERDICT_STATUSES))
+        sql = (f"SELECT id, text_tts, ref_text, status, r2_status FROM items WHERE status IN ({marks})"
+               " AND ref_text IS NOT NULL AND text_tts IS NOT NULL")
+        args: list[Any] = list(VERDICT_STATUSES)
+        if audio_set_id is not None:
+            sql += " AND audio_set_id=?"
+            args.append(audio_set_id)
+        with self._conn() as c:
+            return [dict(r) for r in c.execute(sql + " ORDER BY id", args)]
+
+    def update_scores(self, rows: list[ScoreUpdate]) -> int:
+        """Write re-computed scores (human check kept); skips rows verified again or failed since.
+        Returns how many rows changed their Round 2 status."""
+        marks = ",".join("?" * len(VERDICT_STATUSES))
+        guard = f" WHERE id=? AND ref_text=? AND status IN ({marks})"
+        changed = 0
+        with self._conn() as c:
+            for u in rows:
+                key = (u.item_id, u.ref_text, *VERDICT_STATUSES)
+                before = c.execute("SELECT r2_status FROM items" + guard, key).fetchone()
+                if before is None:
+                    continue
+                r2 = (u.r2.wer if u.r2 else None, u.r2.cer if u.r2 else None, _ops_json(u.r2), u.r2_status.value)
+                if u.r1 is not None:
+                    res, st = u.r1
+                    c.execute("UPDATE items SET wer=?, cer=?, ops_json=?, status=?,"
+                              " r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard,
+                              (res.wer, res.cer, _ops_json(res), st.value, *r2, *key))
+                else:
+                    c.execute("UPDATE items SET r2_wer=?, r2_cer=?, r2_ops_json=?, r2_status=?" + guard, (*r2, *key))
+                changed += before["r2_status"] != u.r2_status.value
+        return changed
+
+    def rounds_migrated(self) -> bool:
+        with self._conn() as c:
+            return c.execute("PRAGMA user_version").fetchone()[0] >= 1
+
+    def mark_rounds_migrated(self) -> None:
+        with self._conn() as c:
+            c.execute("PRAGMA user_version = 1")
 
     # -- block 2 (app runs) ------------------------------------------------
     def create_app_run(

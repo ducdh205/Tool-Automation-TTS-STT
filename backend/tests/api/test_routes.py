@@ -622,7 +622,7 @@ def test_item_human_check(client, tmp_path):
     verify_all(client, set_id)
     ok, failed = [i for i in client.get(f"/api/audio-sets/{set_id}/items").json() if i["status"] == "Đạt"][:2]
     with sqlite3.connect(tmp_path / "tool.db") as db:
-        db.execute("UPDATE items SET status='Audio không đạt' WHERE id=?", (failed["id"],))
+        db.execute("UPDATE items SET status='Audio không đạt', r2_status='Audio không đạt' WHERE id=?", (failed["id"],))
 
     r = client.patch(f"/api/items/{failed['id']}/human-check", json={"value": "Đúng"})
     assert r.status_code == 200, r.text
