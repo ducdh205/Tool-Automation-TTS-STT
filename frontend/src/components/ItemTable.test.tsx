@@ -281,3 +281,13 @@ describe("rounds", () => {
     expect(row.querySelector(".badge")?.textContent).toBe("Không đạt");
   });
 });
+
+it("the Round 2 tooltip shows both sentences as compared after the rules", () => {
+  const rows = [makeItem(0, { status: "Audio không đạt", r2_status: "Audio không đạt", r2_wer: 0.33, r2_ops: [
+    { op: "equal", ref: "mở", hyp: "mở" }, { op: "sub", ref: "nhạc", hyp: "nhác" }, { op: "del", ref: "nhé", hyp: null },
+  ] })];
+  render(<ItemTable items={rows} onPatch={() => {}} round={2} />);
+  const title = screen.getByTestId("round2-1").querySelector(".badge")?.getAttribute("title") ?? "";
+  expect(title).toContain("Câu gốc (sau rules): mở nhạc nhé");
+  expect(title).toContain("STT (sau rules): mở nhác");
+});

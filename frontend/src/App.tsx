@@ -380,6 +380,8 @@ export default function App() {
 
   const rulesSaved = (changed: number) => {
     notify(`Đã lưu rules · Round 2 chấm lại: ${changed} câu đổi trạng thái`);
+    // Round 2 was scored again in every set: refresh the list too, not only the open set's rows
+    loadSets().catch(() => {});
     if (setIdRef.current !== null) loadItems(setIdRef.current).catch(() => {});
   };
 

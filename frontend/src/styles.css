@@ -408,7 +408,10 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .row > span { padding: 6px 8px; }
 .row > span:first-child { padding-left: 6px; padding-right: 4px; }
 .row > span + span { border-left: 1px solid var(--border); }
-.row > span.num { justify-content: flex-end; }
+.row > span.num { justify-content: flex-end; column-gap: 4px; }
+.row .badge { overflow: hidden; text-overflow: ellipsis; }
+.rules-table .row.invalid { background: var(--bad-soft); }
+.rules-table .row.invalid .cell-input { border-color: var(--bad); }
 .row > .cell-tts { flex-wrap: nowrap; }
 .row > .cell-tc { align-content: center; }
 

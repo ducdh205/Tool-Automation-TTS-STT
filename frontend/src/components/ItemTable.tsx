@@ -45,7 +45,13 @@ function Round2Cell({ it }: { it: Item }) {
   const rescued = it.r2_status === "Đạt" && R1_FAILED.has(it.status);
   const lines = [`Round 2 (có rules): ${it.r2_status}`];
   if (rescued) lines.push("Đạt nhờ rules — Round 1 trượt");
-  const wrong = opsText(it.r2_ops ?? []);
+  // the two sentences exactly as compared, rebuilt from the word alignment
+  const ops = it.r2_ops ?? [];
+  if (ops.length) {
+    lines.push(`Câu gốc (sau rules): ${ops.flatMap((o) => (o.ref ? [o.ref] : [])).join(" ")}`);
+    lines.push(`STT (sau rules): ${ops.flatMap((o) => (o.hyp ? [o.hyp] : [])).join(" ") || "(trống)"}`);
+  }
+  const wrong = opsText(ops);
   if (wrong) lines.push(`Từ sai: ${wrong}`);
   if (it.r2_wer == null) lines.push("Câu không còn từ nào sau khi áp rules — nghe lại để quyết định");
   return (
@@ -162,7 +168,7 @@ function PlayButton({ item }: { item: Item }) {
 function columns(app: boolean, sheet: boolean): string {
   return [
     "32px", "minmax(90px, 130px)", sheet && "minmax(90px, 150px)", "minmax(180px, 1fr)", "minmax(180px, 1.2fr)",
-    "96px", app && "104px", "136px", !app && "136px", "100px", !app && "64px",
+    "96px", app && "104px", "152px", !app && "152px", "100px", !app && "64px",
   ].filter(Boolean).join(" ");
 }
 

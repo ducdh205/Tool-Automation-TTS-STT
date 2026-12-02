@@ -148,3 +148,62 @@ test("a broken rules.json on the server is shown", async () => {
   render(<RulesDialog open busy={false} onClose={() => {}} onSaved={() => {}} />);
   expect(await screen.findByText("File rules.json lỗi (x)")).toBeTruthy();
 });
+
+test("a file that cannot be read is reported", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  vi.spyOn(FileReader.prototype, "readAsText").mockImplementation(function (this: FileReader) {
+    this.onerror?.(new ProgressEvent("error") as ProgressEvent<FileReader>);
+  });
+  fireEvent.change(screen.getByLabelText("Chọn file rules"), { target: { files: [new File(["{}"], "r.json")] } });
+  expect(await screen.findByText(/Không đọc được file/)).toBeTruthy();
+});
+
+test("the preview counts follow the chosen mode", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  const file = new File([JSON.stringify({ equivalents: { đt: "điện thoại" }, ignore: ["ơi", "à"] })], "r.json");
+  fireEvent.change(screen.getByLabelText("Chọn file rules"), { target: { files: [file] } });
+  expect(await screen.findByText("3 mới, 0 ghi đè")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Thay toàn bộ"));
+  expect(screen.getByText("Thay 3 luật đang có bằng 3 luật trong file")).toBeTruthy();
+});
+
+test("applying an import clears the search so the new rows show", async () => {
+  setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.change(screen.getByLabelText("Tìm rules"), { target: { value: "sđt" } });
+  fireEvent.change(screen.getByLabelText("Chọn file rules"),
+    { target: { files: [new File([JSON.stringify({ ignore: ["ơi"] })], "r.json")] } });
+  fireEvent.click(await screen.findByText("Áp vào bảng"));
+  expect(words()).toEqual(["nha", "sđt", "ạ", "ơi"]);
+  expect((screen.getByLabelText("Tìm rules") as HTMLInputElement).value).toBe("");
+});
+
+test("an ignore row with no word is blank even if it once had a replacement", async () => {
+  const { save } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  const nha = screen.getAllByTestId("rule-row")[0];
+  fireEvent.change(within(nha).getByLabelText("Loại"), { target: { value: "ignore" } });
+  fireEvent.change(within(nha).getByLabelText("Từ"), { target: { value: "" } });
+  fireEvent.click(screen.getByText("Lưu"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ equivalents: { sđt: "số điện thoại" }, ignore: ["ạ"] }));
+});
+
+test("clicking outside does not throw the edits away", async () => {
+  const { onClose } = setup();
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(document.querySelector(".modal-backdrop")!);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("a row the server refused is marked", async () => {
+  const { save } = setup();
+  save.mockRejectedValueOnce(new ApiError("x", 422, ["\"sđt\": từ và thay bằng giống nhau"]));
+  await waitFor(() => expect(words().length).toBe(3));
+  fireEvent.click(screen.getByText("Lưu"));
+  await screen.findByText(/giống nhau/);
+  const rows = screen.getAllByTestId("rule-row");
+  expect(rows[1].className).toContain("invalid");
+  expect(rows[0].className).not.toContain("invalid");
+});

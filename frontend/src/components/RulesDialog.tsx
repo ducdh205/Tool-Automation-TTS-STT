@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type Rules } from "../api";
 import {
-  RULES_TEMPLATE, downloadJson, duplicateWords, mergeRules, parseRulesFile, rowsToRules, rulesToRows, type Overwrite,
+  RULES_TEMPLATE, downloadJson, duplicateWords, mergeRules, parseRulesFile, rowsToRules, rulesToRows, wordKey,
   type RuleRow,
 } from "../rulesFile";
 import { Icon } from "./Icon";
@@ -18,14 +18,16 @@ interface Props {
 type Row = RuleRow & { id: number };
 
 /** ``fatal``: the file itself is unusable, so only its problem is shown and nothing can be applied. */
-interface Preview {
-  incoming: Rules; added: number; overwritten: Overwrite[]; replaceAdded: number; errors: string[]; fatal: boolean;
-}
+interface Preview { incoming: Rules; replaceAdded: number; errors: string[]; fatal: boolean }
 
 const GRID = { gridTemplateColumns: "130px minmax(120px, 1fr) minmax(120px, 1fr) 40px" };
 let nextId = 1;
 const withIds = (rows: RuleRow[]): Row[] => rows.map((r) => ({ ...r, id: nextId++ }));
-const blank = (r: RuleRow) => !r.word.trim() && !r.to.trim();
+/** A row with nothing to save (an ignore row's hidden replacement does not count). */
+const blank = (r: RuleRow) => !r.word.trim() && (r.kind === "ignore" || !r.to.trim());
+/** Words quoted in error messages ("nha": …), as rows compare them: the rows to mark. */
+const quotedWords = (errors: string[]) =>
+  new Set(errors.flatMap((e) => [...e.matchAll(/"([^"]+)"/g)].map((m) => wordKey(m[1]))));
 
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -93,23 +95,34 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
 
   const readFile = async (file: File | undefined) => {
     if (!file) return;
-    const { rules: incoming, errors: bad, fatal } = parseRulesFile(await readText(file));
-    const merged = mergeRules(rowsToRules(rows.filter((r) => !blank(r))), incoming, "merge");
-    setMode("merge");
-    setPreview({ incoming, added: merged.added, overwritten: merged.overwritten,
-      replaceAdded: rulesToRows(incoming).length, errors: bad, fatal });
-    if (fileRef.current) fileRef.current.value = "";
+    try {
+      const { rules: incoming, errors: bad, fatal } = parseRulesFile(await readText(file));
+      setMode("merge");
+      setPreview({ incoming, replaceAdded: rulesToRows(incoming).length, errors: bad, fatal });
+    } catch (e) {
+      setErrors([`Không đọc được file ${file.name}: ${(e as Error)?.message ?? e}`]);
+    } finally {
+      if (fileRef.current) fileRef.current.value = ""; // the same file can be picked again
+    }
   };
+
+  const current = () => rowsToRules(rows.filter((r) => !blank(r)));
+  // counted against the table as it is now, for the mode picked
+  const merged = preview && !preview.fatal ? mergeRules(current(), preview.incoming, "merge") : null;
 
   const applyImport = () => {
     if (!preview) return;
-    const res = mergeRules(rowsToRules(rows.filter((r) => !blank(r))), preview.incoming, mode);
+    const res = mergeRules(current(), preview.incoming, mode);
     setRows(withIds(rulesToRows(res.rules)));
+    setSearch(""); // imported rows must not hide behind an old search
     setPreview(null);
   };
 
+  const refused = quotedWords(errors);
+
   return (
-    <div className="modal-backdrop" onClick={saving ? undefined : onClose}>
+    // clicking outside keeps the popup: only Huỷ / ✕ throw the edits away
+    <div className="modal-backdrop">
       <div className="modal rules-modal" role="dialog" aria-label="Rules chấm Round 2" onClick={(e) => e.stopPropagation()}>
         <header>
           <h2>Rules chấm Round 2</h2>
@@ -139,12 +152,14 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
 
         {preview && (
           <div className="rules-preview" role="region" aria-label="Xem trước import">
-            {preview.fatal ? <b>Không dùng được file này</b> : <b>{preview.added} mới, {preview.overwritten.length} ghi đè</b>}
-            {!preview.fatal && preview.overwritten.length > 0 && (
-              <ul>{preview.overwritten.map((o) => <li key={o.word}>{o.word}: {o.from} → {o.to}</li>)}</ul>
+            {preview.fatal || !merged ? <b>Không dùng được file này</b>
+              : mode === "merge" ? <b>{merged.added} mới, {merged.overwritten.length} ghi đè</b>
+                : <b>Thay {count} luật đang có bằng {preview.replaceAdded} luật trong file</b>}
+            {mode === "merge" && merged && merged.overwritten.length > 0 && (
+              <ul>{merged.overwritten.map((o, i) => <li key={i}>{o.word}: {o.from} → {o.to}</li>)}</ul>
             )}
             {preview.errors.length > 0 && (
-              <ul className="rules-errors">{preview.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+              <ul className="rules-errors">{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
             )}
             <div className="rules-preview-actions">
               {!preview.fatal && (
@@ -170,7 +185,8 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
           </div>
           <div className="table-body">
             {shown.map((r) => (
-              <div key={r.id} className="row" style={GRID} data-testid="rule-row">
+              <div key={r.id} className={`row ${refused.has(wordKey(r.word)) ? "invalid" : ""}`} style={GRID}
+                data-testid="rule-row" aria-invalid={refused.has(wordKey(r.word)) || undefined}>
                 <span>
                   <select aria-label="Loại" value={r.kind} onChange={(e) => update(r.id, { kind: e.target.value as RuleRow["kind"] })}>
                     <option value="eq">Tương đương</option>
@@ -195,7 +211,7 @@ export function RulesDialog({ open, busy, onClose, onSaved }: Props) {
         </div>
 
         {fileProblem && <div className="rules-errors" role="status">{fileProblem}</div>}
-        {errors.length > 0 && <ul className="rules-errors" role="alert">{errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+        {errors.length > 0 && <ul className="rules-errors" role="alert">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
 
         <footer>
           <span className="small muted">{count} luật · chỉ áp ở Round 2</span>

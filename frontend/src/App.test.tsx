@@ -299,7 +299,7 @@ it("step 1: picks the round for step 2, filters on Round 2 and reports a rules s
   vi.spyOn(api, "profiles").mockResolvedValue([]);
   vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
   vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
-  vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
+  const sets = vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
   vi.spyOn(api, "jobs").mockResolvedValue([]);
   vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
   vi.spyOn(api, "settings").mockResolvedValue(settings);
@@ -330,9 +330,11 @@ it("step 1: picks the round for step 2, filters on Round 2 and reports a rules s
   fireEvent.click(screen.getByText("Rules"));
   await screen.findByDisplayValue("nha");
   items.mockClear();
+  sets.mockClear();
   fireEvent.click(screen.getByText("Lưu"));
   expect(await screen.findByText("Đã lưu rules · Round 2 chấm lại: 4 câu đổi trạng thái")).toBeTruthy();
   await waitFor(() => expect(items).toHaveBeenCalledWith(2));
+  await waitFor(() => expect(sets).toHaveBeenCalled()); // every set's Round 2 changed, not only the open one
 });
 
 it("a new MER threshold alone saves without wiping progress and reloads the re-scored rows", async () => {
