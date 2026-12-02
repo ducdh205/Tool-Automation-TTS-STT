@@ -2,8 +2,13 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { ItemTable } from "./ItemTable";
 import type { AppResult, Item } from "../api";
 
+const VERDICTS = ["Đạt", "Audio không đạt", "Cần nghe lại"];
+
+/** Round 2 defaults to Round 1's verdict (as with no rules) unless the test sets it. */
 function makeItem(i: number, over: Partial<Item> = {}): Item {
+  const status = over.status ?? "Chờ";
   return {
+    r2_status: VERDICTS.includes(status) ? (status as Item["r2_status"]) : null, r2_wer: null, r2_ops: [],
     id: i + 1, audio_set_id: 1, sheet: "Sheet A", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "",
     region: "BAC-HN", speaker: "👤 Người dùng", expected: "", source_row: 5 + i,
     text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null, enabled: 1, status: "Chờ",
@@ -154,7 +159,7 @@ describe("compact columns", () => {
     expect(screen.queryByText("Sheet")).toBeNull();
     rerender(<ItemTable items={[item]} onPatch={() => {}} showSheet />);
     expect(screen.getByText("Sheet")).toBeTruthy();
-    expect(container.querySelector(".row.head")?.children.length).toBe(9);
+    expect(container.querySelector(".row.head")?.children.length).toBe(10); // + Round 2
   });
 
   it("shows MER with the CER beside it", () => {
@@ -186,9 +191,9 @@ describe("app mode is read-only (review2 #6)", () => {
     ];
     render(<ItemTable items={rows} onPatch={() => {}} app={new Map()} />);
     expect(screen.getByText("Verify")).toBeTruthy();
-    expect(screen.getByTitle("Verify audio: Đạt").className).toContain("st-pass");
-    expect(screen.getByTitle("Verify audio: Không đạt").className).toContain("st-fail");
-    expect(screen.getByTitle("Verify audio: Chưa").className).toContain("st-pending");
+    expect(screen.getByTitle("Verify audio Round 2: Đạt").className).toContain("st-pass");
+    expect(screen.getByTitle("Verify audio Round 2: Không đạt").className).toContain("st-fail");
+    expect(screen.getByTitle("Verify audio Round 2: Chưa").className).toContain("st-pending");
   });
 
   it("locks and labels step 2 rows Block 1 has not approved", () => {
@@ -241,5 +246,38 @@ describe("human check", () => {
     expect(screen.getByLabelText("Human check TC-0")).toBeTruthy();
     expect(screen.queryByLabelText("Human check TC-1")).toBeNull();
     expect(screen.queryByLabelText("Human check TC-2")).toBeNull();
+  });
+});
+
+describe("rounds", () => {
+  it("step 1 shows Round 1 and Round 2 verdicts, marking a pass owed to the rules", () => {
+    const rows = [makeItem(0, { status: "Audio không đạt", r2_status: "Đạt", r2_wer: 0, wer: 0.25, verify: "Không đạt",
+      r2_ops: [{ op: "equal", ref: "nhé", hyp: "nhé" }] })];
+    render(<ItemTable items={rows} onPatch={() => {}} round={2} />);
+    expect(screen.getByText("Round 1")).toBeTruthy();
+    expect(screen.getByText("Round 2")).toBeTruthy();
+    const cell = screen.getByTestId("round2-1");
+    expect(cell.textContent).toContain("Đạt");
+    expect(cell.textContent).toContain("0%");
+    expect(cell.querySelector(".r2-rules")).toBeTruthy();
+    expect(cell.querySelector(".badge")?.getAttribute("title")).toContain("Đạt nhờ rules");
+  });
+
+  it("step 1 shows — for a row Round 2 has not scored", () => {
+    render(<ItemTable items={[makeItem(0, { status: "Đã sinh audio" })]} onPatch={() => {}} round={2} />);
+    expect(screen.getByTestId("round2-1").textContent).toBe("—");
+  });
+
+  it("step 2 locks and shows the verify of the set's round", () => {
+    const rows = [makeItem(0, { audio_path: "a.wav", status: "Audio không đạt", r2_status: "Đạt", verify: "Không đạt" })];
+    const { unmount } = render(<ItemTable items={rows} onPatch={() => {}} app={new Map()} round={2} />);
+    let row = screen.getByText("TC-0").closest("[data-row]") as HTMLElement;
+    expect(row.className).not.toContain("locked");
+    expect(row.querySelector(".badge")?.textContent).toBe("Đạt");
+    unmount();
+    render(<ItemTable items={rows} onPatch={() => {}} app={new Map()} round={1} />);
+    row = screen.getByText("TC-0").closest("[data-row]") as HTMLElement;
+    expect(row.className).toContain("locked");
+    expect(row.querySelector(".badge")?.textContent).toBe("Không đạt");
   });
 });

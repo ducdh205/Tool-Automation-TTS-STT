@@ -5,6 +5,7 @@ export const STATUS_CLASS: Record<string, string> = {
   "Chờ": "st-pending", "Không áp dụng": "st-skip", "Đã sinh audio": "st-gen",
   "Đạt": "st-pass", "Audio không đạt": "st-fail", "Cần nghe lại": "st-review", "Lỗi": "st-error",
   "Đúng": "st-pass", "Sai": "st-fail", "Lỗi thao tác": "st-error",
+  "R2 Đạt": "st-pass", "R2 Audio không đạt": "st-fail", "R2 Cần nghe lại": "st-review",
 };
 
 export const VERIFY_CLASS: Record<string, string> = {

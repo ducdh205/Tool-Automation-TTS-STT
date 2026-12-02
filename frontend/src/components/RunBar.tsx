@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Job, SttProvider, TtsProvider } from "../api";
+import type { Job, Round, SttProvider, TtsProvider } from "../api";
 import { STATUS_CLASS } from "../status";
 import { Icon } from "./Icon";
 import { Popover } from "./Popover";
@@ -38,6 +38,10 @@ interface Props {
   sttProvider?: SttProvider;
   /** Provider of the audio the open set holds: another TTS provider may not add to it. */
   setProvider?: TtsProvider | null;
+  /** Step 1: the Block 1 round whose verdict approves rows for step 2, and the Round 2 rules popup. */
+  round?: Round;
+  onRound?: (round: Round) => void;
+  onOpenRules?: () => void;
 }
 
 const NAMES: Record<TtsProvider | SttProvider, string> = { vieneu: "VieNeu", vbee: "Vbee", wyoming: "Wyoming" };
@@ -76,6 +80,19 @@ export function RunBar(p: Props) {
               title={regenWhy ?? regenTitle}>
               <Icon name="refresh" />Sinh lại ({n ? n : "tất cả không đạt"})
             </button>
+            <span className="divider" />
+            <button className="btn" onClick={p.onOpenRules} disabled={!p.onOpenRules}
+              title="Từ tương đương / bỏ qua dùng để chấm Round 2">
+              <Icon name="settings" />Rules
+            </button>
+            <label className="round-pick" title="Câu Đạt ở round này, hoặc human check Đúng, mới được test trên app">
+              Sang Bước 2:
+              <select aria-label="Round sang Bước 2" value={p.round ?? 2} disabled={!p.hasSet || !p.onRound}
+                onChange={(e) => p.onRound?.(Number(e.target.value) as Round)}>
+                <option value={1}>Round 1</option>
+                <option value={2}>Round 2</option>
+              </select>
+            </label>
             {p.ttsProvider && (
               <span className="provider-badge">TTS: {NAMES[tts]} · STT: {NAMES[p.sttProvider ?? "wyoming"]}</span>
             )}

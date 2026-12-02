@@ -400,3 +400,20 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .rules-preview ul, .rules-errors { margin: 0; padding-left: 18px; font-size: 12px; max-height: 120px; overflow: auto; }
 .rules-preview-actions { display: flex; align-items: center; gap: 10px; }
 .rules-errors { color: var(--bad); }
+
+/* Column dividers: every cell stretches to the row's height (so the line runs top to bottom) and centers its content. */
+.row { align-items: stretch; gap: 0; padding-left: 2px; padding-right: 2px; }
+.row:not(.head) { padding-top: 0; padding-bottom: 0; }
+:where(.row > span) { display: flex; flex-wrap: wrap; align-items: center; align-content: center; }
+.row > span { padding: 6px 8px; }
+.row > span:first-child { padding-left: 6px; padding-right: 4px; }
+.row > span + span { border-left: 1px solid var(--border); }
+.row > span.num { justify-content: flex-end; }
+.row > .cell-tts { flex-wrap: nowrap; }
+.row > .cell-tc { align-content: center; }
+
+/* Round 2 */
+.cell-r2 { gap: 4px; }
+.r2-rules { color: var(--ok); font-size: 12px; font-weight: 700; cursor: help; }
+.round-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.round-pick select { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }

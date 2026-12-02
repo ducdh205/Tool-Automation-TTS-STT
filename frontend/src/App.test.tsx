@@ -218,7 +218,7 @@ it("saves a human check and filters the wrong rows nobody checked yet", async ()
     id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
     speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
     enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 1, cer: 1, ops: [], error: null,
-    verify: "Chưa", human_check: null,
+    verify: "Chưa", human_check: null, r2_status: status as Item["r2_status"],
   });
   vi.spyOn(api, "profiles").mockResolvedValue([]);
   vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
@@ -252,7 +252,7 @@ it("step 2 locks the rows Block 1 has not approved and filters them", async () =
     id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
     speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
     enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 0, cer: 0, ops: [], error: null,
-    verify: status === "Đạt" ? "Đạt" : "Cần nghe lại", human_check,
+    verify: status === "Đạt" ? "Đạt" : "Cần nghe lại", human_check, r2_status: status as Item["r2_status"],
   });
   vi.spyOn(api, "profiles").mockResolvedValue([]);
   vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
@@ -285,4 +285,52 @@ it("step 2 locks the rows Block 1 has not approved and filters them", async () =
   fireEvent.click(chip);
   await waitFor(() => expect(screen.queryByText("TC-0")).toBeNull());
   expect(screen.getByText("TC-1")).toBeTruthy();
+});
+
+it("step 1: picks the round for step 2, filters on Round 2 and reports a rules save", async () => {
+  const mkSet = { id: 2, name: "Bộ B", source_file: "f.xlsx", sheets: ["S1"], voice: null, created_at: "",
+    summary: { "Audio không đạt": 1, "Đạt": 1 }, step2_round: 2 as const };
+  const row = (i: number, status: Item["status"], r2: Item["r2_status"]): Item => ({
+    id: i, audio_set_id: 2, sheet: "S1", tc_id: `TC-${i}`, turn: "1", feature: "", priority: "", region: "",
+    speaker: "", expected: "", source_row: 5 + i, text_raw: `câu ${i}`, text_tts: `câu ${i}`, skip_reason: null,
+    enabled: 1, status, audio_path: `${i}.wav`, attempts: 1, ref_text: "x", wer: 0, cer: 0, ops: [], error: null,
+    verify: status === "Đạt" ? "Đạt" : "Không đạt", human_check: null, r2_status: r2, r2_wer: 0, r2_ops: [],
+  });
+  vi.spyOn(api, "profiles").mockResolvedValue([]);
+  vi.spyOn(api, "device").mockResolvedValue({ adb: false, devices: [], error: null });
+  vi.spyOn(api, "ttsDevice").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "sets").mockResolvedValue([mkSet]);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ wyoming: true, wyoming_error: null, gpu: true, job: null });
+  vi.spyOn(api, "settings").mockResolvedValue(settings);
+  vi.spyOn(api, "appRuns").mockResolvedValue([]);
+  const items = vi.spyOn(api, "items").mockResolvedValue([row(0, "Đạt", "Đạt"), row(1, "Audio không đạt", "Đạt"),
+    row(2, "Audio không đạt", "Audio không đạt")]);
+  const setRound = vi.spyOn(api, "setStep2Round").mockResolvedValue({ ...mkSet, step2_round: 1 });
+  vi.spyOn(api, "rules").mockResolvedValue({ equivalents: { nha: "nhé" }, ignore: [] });
+  vi.spyOn(api, "saveRules").mockResolvedValue({ rules: { equivalents: { nha: "nhé" }, ignore: [] }, changed: 4 });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1200, height: 600 } as DOMRect);
+
+  render(<App />);
+  await screen.findByText("TC-2");
+  // pass rate of each round, next to the title
+  expect(screen.getByText("Đạt R1").closest(".kpi")?.textContent).toContain("33,3%");
+  expect(screen.getByText("Đạt R2").closest(".kpi")?.textContent).toContain("66,7%");
+
+  fireEvent.click(screen.getByRole("button", { name: /R2 Đạt/ }));
+  await waitFor(() => expect(screen.queryByText("TC-2")).toBeNull());
+  expect(screen.getByText("TC-1")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Round sang Bước 2"), { target: { value: "1" } });
+  await waitFor(() => expect(setRound).toHaveBeenCalledWith(2, 1));
+  expect((screen.getByLabelText("Round sang Bước 2") as HTMLSelectElement).value).toBe("1");
+
+  fireEvent.click(screen.getByText("Rules"));
+  await screen.findByDisplayValue("nha");
+  items.mockClear();
+  fireEvent.click(screen.getByText("Lưu"));
+  expect(await screen.findByText("Đã lưu rules · Round 2 chấm lại: 4 câu đổi trạng thái")).toBeTruthy();
+  await waitFor(() => expect(items).toHaveBeenCalledWith(2));
 });

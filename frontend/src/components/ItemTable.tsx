@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { api, type AppResult, type HumanCheck, type Item, type WordOp } from "../api";
+import { api, type AppResult, type HumanCheck, type Item, type Round, type WordOp } from "../api";
 import { formatPct, renderOps } from "../format";
-import { NOT_APPROVED, STATUS_CLASS, VERIFY_CLASS, canHumanCheck, humanCheckOf, step2Approved } from "../status";
+import {
+  NOT_APPROVED, STATUS_CLASS, VERIFY_CLASS, canHumanCheck, humanCheckOf, roundStatus, step2Approved,
+} from "../status";
 import { Icon } from "./Icon";
 
 const ROW_H = 34;
@@ -24,12 +26,41 @@ interface Props {
   onRegenerate?: (id: number) => void;
   /** A person's Đúng/Sai (null = clear) on a case the machine graded wrong; without it the picks are read-only. */
   onHumanCheck?: (it: Item, value: HumanCheck | null) => void;
+  /** The set's Block 1 round that approves rows for step 2 (also the one a person checks in step 1). */
+  round?: Round;
 }
 
-function HumanCheckPick({ it, ar, app, onHumanCheck }:
-  { it: Item; ar: AppResult | undefined; app: boolean; onHumanCheck?: Props["onHumanCheck"] }) {
-  // step 2 judges the app's result (none yet = nothing to judge); step 1 the STT check
-  if (app ? !ar || !canHumanCheck(it, ar) : !canHumanCheck(it)) return <span className="muted">—</span>;
+const VERIFY_OF: Record<string, string> = { "Đạt": "Đạt", "Audio không đạt": "Không đạt", "Cần nghe lại": "Cần nghe lại" };
+const R1_FAILED = new Set(["Audio không đạt", "Cần nghe lại"]);
+
+/** Wrong words as "a→b; -c; +d" for a tooltip. */
+function opsText(ops: WordOp[]): string {
+  return ops.filter((o) => o.op !== "equal")
+    .map((o) => (o.op === "sub" ? `${o.ref}→${o.hyp}` : o.op === "del" ? `-${o.ref}` : `+${o.hyp}`)).join("; ");
+}
+
+/** Round 2 verdict: the STT text scored again with the rules. */
+function Round2Cell({ it }: { it: Item }) {
+  if (!it.r2_status) return <span className="muted">—</span>;
+  const rescued = it.r2_status === "Đạt" && R1_FAILED.has(it.status);
+  const lines = [`Round 2 (có rules): ${it.r2_status}`];
+  if (rescued) lines.push("Đạt nhờ rules — Round 1 trượt");
+  const wrong = opsText(it.r2_ops ?? []);
+  if (wrong) lines.push(`Từ sai: ${wrong}`);
+  if (it.r2_wer == null) lines.push("Câu không còn từ nào sau khi áp rules — nghe lại để quyết định");
+  return (
+    <>
+      <span className={`badge ${STATUS_CLASS[it.r2_status] ?? ""}`} title={lines.join("\n")}>{it.r2_status}</span>
+      {rescued && <span className="r2-rules" title="Đạt nhờ rules (Round 1 trượt)">✓</span>}
+      {it.r2_wer != null && <small className="muted">{formatPct(it.r2_wer)}</small>}
+    </>
+  );
+}
+
+function HumanCheckPick({ it, ar, app, round, onHumanCheck }:
+  { it: Item; ar: AppResult | undefined; app: boolean; round: Round; onHumanCheck?: Props["onHumanCheck"] }) {
+  // step 2 judges the app's result (none yet = nothing to judge); step 1 the STT check of the set's round
+  if (app ? !ar || !canHumanCheck(it, ar) : !canHumanCheck(it, undefined, round)) return <span className="muted">—</span>;
   const value = humanCheckOf(it, ar);
   return (
     <select
@@ -130,14 +161,14 @@ function PlayButton({ item }: { item: Item }) {
 
 function columns(app: boolean, sheet: boolean): string {
   return [
-    "28px", "minmax(90px, 130px)", sheet && "minmax(90px, 150px)", "minmax(180px, 1fr)", "minmax(180px, 1.2fr)",
-    "84px", app && "92px", "128px", "92px", !app && "52px",
+    "32px", "minmax(90px, 130px)", sheet && "minmax(90px, 150px)", "minmax(180px, 1fr)", "minmax(180px, 1.2fr)",
+    "96px", app && "104px", "136px", !app && "136px", "100px", !app && "64px",
   ].filter(Boolean).join(" ");
 }
 
 export function ItemTable({
   items, onPatch, app, showSheet = false, selected = NONE, isSelectable = () => false, onRowSelect, onToggleAll, onRegenerate,
-  onHumanCheck,
+  onHumanCheck, round = 2,
 }: Props) {
   const selectable = items.filter(isSelectable);
   const picked = selectable.filter((it) => selected.has(it.id)).length;
@@ -176,8 +207,9 @@ export function ItemTable({
         <span className="num hint" title={`MER: tỉ lệ lỗi theo từ, dùng để chấm. Đạt khi MER ≤ ngưỡng, vượt ngưỡng thì ${verdict}.\nCER (số nhỏ): lỗi theo ký tự, chỉ để tham khảo. CER thấp mà MER cao thường là sai dấu.`}>
           MER <small>CER</small>
         </span>
-        {app && <span className="hint" title="Kết quả verify audio ở Bước 1 (STT tham chiếu). Chỉ câu Đạt, hoặc human check Đúng, mới được test trên app.">Verify</span>}
-        <span>Trạng thái</span>
+        {app && <span className="hint" title={`Kết quả verify audio ở Bước 1, Round ${round}. Chỉ câu Đạt, hoặc human check Đúng, mới được test trên app.`}>Verify</span>}
+        <span className="hint" title={app ? undefined : "Round 1: câu STT nghe được, chấm không dùng rules"}>{app ? "Trạng thái" : "Round 1"}</span>
+        {!app && <span className="hint" title="Round 2: cùng câu STT của Round 1, chấm lại có áp rules (tương đương / bỏ qua)">Round 2</span>}
         <span className="hint" title={`Người kiểm thử nghe lại câu ${verdict} rồi chốt Đúng / Sai. Ghi cạnh kết quả máy, có trong file Excel.`}>Human check</span>
         {!app && <span />}
       </div>
@@ -189,7 +221,8 @@ export function ItemTable({
             const wer = app ? ar?.wer : it.wer;
             const cer = app ? ar?.cer : it.cer;
             const rewritten = !!it.text_tts && it.text_tts !== it.text_raw;
-            const locked = !!app && !step2Approved(it, 1);
+            const locked = !!app && !step2Approved(it, round);
+            const verify = VERIFY_OF[roundStatus(it, round) ?? ""] ?? "Chưa";
             return (
               <div
                 key={it.id}
@@ -228,7 +261,7 @@ export function ItemTable({
                 <span className="num">{formatPct(wer)}{cer != null && <small className="muted cer">{formatPct(cer)}</small>}</span>
                 {app && (
                   <span>
-                    <span className={`badge ${VERIFY_CLASS[it.verify] ?? ""}`} title={`Verify audio: ${it.verify}`}>{it.verify}</span>
+                    <span className={`badge ${VERIFY_CLASS[verify] ?? ""}`} title={`Verify audio Round ${round}: ${verify}`}>{verify}</span>
                   </span>
                 )}
                 <span>
@@ -246,7 +279,8 @@ export function ItemTable({
                     </span>
                   )}
                 </span>
-                <span><HumanCheckPick it={it} ar={ar} app={!!app} onHumanCheck={onHumanCheck} /></span>
+                {!app && <span className="cell-r2" data-testid={`round2-${it.id}`}><Round2Cell it={it} /></span>}
+                <span><HumanCheckPick it={it} ar={ar} app={!!app} round={round} onHumanCheck={onHumanCheck} /></span>
                 {!app && (
                   <span className="row-actions">
                     {onRegenerate && it.audio_path && (
