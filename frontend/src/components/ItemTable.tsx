@@ -189,7 +189,7 @@ export function ItemTable({
             const wer = app ? ar?.wer : it.wer;
             const cer = app ? ar?.cer : it.cer;
             const rewritten = !!it.text_tts && it.text_tts !== it.text_raw;
-            const locked = !!app && !step2Approved(it);
+            const locked = !!app && !step2Approved(it, 1);
             return (
               <div
                 key={it.id}

@@ -40,7 +40,7 @@ const step1Selectable = (it: Item) => !!it.enabled && !!it.text_tts;
 const voiceName = (s: AudioSet, voice: string | null | undefined) => (voice ? s.voice_names?.[voice] ?? voice : "mặc định");
 // Step 2 lists every row with audio; only rows Block 1 approved (Đạt, or human check Đúng) can be picked.
 const step2Listed = (it: Item) => !!it.audio_path && it.status !== "Không áp dụng";
-const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled && step2Approved(it);
+const step2Selectable = (it: Item) => step2Listed(it) && !!it.enabled && step2Approved(it, 1);
 
 export default function App() {
   const [section, setSection] = useState<Section>("step1");
@@ -255,7 +255,7 @@ export default function App() {
   const matchesFilter = useCallback((it: Item) => {
     if (filter === "all") return true;
     if (filter === HUMAN_PENDING) return awaitsHumanCheck(it);
-    if (filter === NOT_APPROVED) return appMode && !step2Approved(it);
+    if (filter === NOT_APPROVED) return appMode && !step2Approved(it, 1);
     return statusOf(it) === filter;
   }, [filter, appMode, awaitsHumanCheck, statusOf]);
   const visible = useMemo(() => {
@@ -461,7 +461,7 @@ export default function App() {
   const readyCount = items.filter(step2Selectable).length;
   const summary = appMode ? countBy(listedItems, (it) => appResults.get(it.id)?.status) : countBy(items, (it) => it.status);
   summary[HUMAN_PENDING] = (appMode ? listedItems : items).filter(awaitsHumanCheck).length;
-  if (appMode) summary[NOT_APPROVED] = listedItems.filter((it) => !step2Approved(it)).length;
+  if (appMode) summary[NOT_APPROVED] = listedItems.filter((it) => !step2Approved(it, 1)).length;
   const total = appMode ? listedItems.length : items.length;
 
   // Headline numbers next to the title: what the user checks after every run.
