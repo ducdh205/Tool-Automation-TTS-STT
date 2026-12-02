@@ -80,6 +80,20 @@ def test_app_run_needs_generated_audio(ctx):
     assert r.status_code == 422
 
 
+def test_app_run_needs_approved_audio(ctx):
+    c, _, _, tmp_path = ctx
+    name = fast_profile(c)
+    set_id = create_set(c, tmp_path)
+    assert c.post(f"/api/audio-sets/{set_id}/generate").status_code == 200
+    wait_job_end(c)  # audio generated, not verified yet
+    runs_before = len(c.get(f"/api/audio-sets/{set_id}/app-runs").json())
+    r = c.post(f"/api/audio-sets/{set_id}/app-runs", json={"serial": "SER", "profile": name})
+    assert r.status_code == 422
+    assert r.json()["detail"] == ("Chưa có câu nào qua Bước 1 (Đạt hoặc human check Đúng)"
+                                  " — verify hoặc human check ở Bước 1 trước")
+    assert len(c.get(f"/api/audio-sets/{set_id}/app-runs").json()) == runs_before
+
+
 def test_unknown_profile_and_run(ctx):
     c, _, _, tmp_path = ctx
     set_id = verified_set(c, tmp_path)
@@ -172,7 +186,7 @@ def test_app_run_selection_without_audio_is_422(ctx):
     assert skipped
     runs_before = len(c.get(f"/api/audio-sets/{set_id}/app-runs").json())
     r = c.post(f"/api/audio-sets/{set_id}/app-runs", json={"serial": "SER", "profile": name, "item_ids": skipped})
-    assert r.status_code == 422 and r.json()["detail"] == "Không có câu nào có audio trong các case đã chọn"
+    assert r.status_code == 422 and r.json()["detail"] == "Không có câu nào đã qua Bước 1 trong các case đã chọn"
     assert len(c.get(f"/api/audio-sets/{set_id}/app-runs").json()) == runs_before
 
 
@@ -323,7 +337,8 @@ def test_rerun_refuses_another_phone_and_empty_picks(ctx):
     assert r.status_code == 409
     assert c.get(f"/api/app-runs/{run_id}/results").json()[0]["history"] == []  # untouched
     skipped = [i["id"] for i in c.get(f"/api/audio-sets/{set_id}/items").json() if not i["audio_path"]]
-    assert c.post(f"/api/app-runs/{run_id}/rerun", json={"serial": "SER", "item_ids": skipped}).status_code == 422
+    r = c.post(f"/api/app-runs/{run_id}/rerun", json={"serial": "SER", "item_ids": skipped})
+    assert r.status_code == 422 and r.json()["detail"] == "Không có câu nào đã qua Bước 1 trong các case đã chọn"
     assert c.post(f"/api/app-runs/{run_id}/rerun", json={"serial": "SER", "item_ids": []}).status_code == 422
     assert c.post("/api/app-runs/9999/rerun", json={"serial": "SER", "item_ids": [1]}).status_code == 404
 

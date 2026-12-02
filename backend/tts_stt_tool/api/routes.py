@@ -890,10 +890,13 @@ def put_profile(request: Request, name: str, body: ProfileIn) -> dict[str, Any]:
     return p.to_json()
 
 
+NONE_APPROVED_PICKED = "Không có câu nào đã qua Bước 1 trong các case đã chọn"
+
+
 class AppRunIn(BaseModel):
     serial: str = Field(min_length=1)
     profile: str
-    item_ids: list[int] | None = None  # None = every row that passed Block 1
+    item_ids: list[int] | None = None  # None = every row that passed Block 1 (Đạt or human check Đúng)
     serial2: str | None = None  # a second phone: both hear each sentence from one playback
 
 
@@ -953,6 +956,9 @@ async def create_app_run(request: Request, set_id: int, body: AppRunIn) -> dict[
         raise HTTPException(422, "Hai máy phải khác nhau")
     if not ctx.store.count_with_audio(set_id):
         raise HTTPException(422, "Bộ audio chưa có câu nào có audio — sinh audio ở Khối 1 trước")
+    if not ctx.store.count_approved(set_id):
+        raise HTTPException(422, "Chưa có câu nào qua Bước 1 (Đạt hoặc human check Đúng)"
+                                 " — verify hoặc human check ở Bước 1 trước")
     serials = [body.serial] + ([body.serial2] if body.serial2 else [])
     runs: list[tuple[int, str]] = []
     for serial in serials:
@@ -964,7 +970,7 @@ async def create_app_run(request: Request, set_id: int, body: AppRunIn) -> dict[
     if not ctx.store.app_results(runs[0][0]):
         for run_id, _ in runs:
             ctx.store.delete_app_run(run_id)
-        raise HTTPException(422, "Không có câu nào có audio trong các case đã chọn")
+        raise HTTPException(422, NONE_APPROVED_PICKED)
     if len(runs) == 2:
         ctx.store.link_pair(runs[0][0], runs[1][0])
     return {"id": runs[0][0], "pair_id": runs[1][0] if len(runs) == 2 else None,
@@ -1036,7 +1042,7 @@ async def rerun_app_run(request: Request, run_id: int, body: RerunIn) -> dict[st
                                  " — chọn máy đó, hoặc tạo lần test mới")
     await _require_same_app(ctx, run, profile)
     if not ctx.store.rerun_app_results(run_id, body.item_ids):
-        raise HTTPException(422, "Không có câu nào có audio trong các case đã chọn")
+        raise HTTPException(422, NONE_APPROVED_PICKED)
     return {"job_id": _start_block2(ctx, run["audio_set_id"], [(run_id, run["serial"])], profile)}
 
 
