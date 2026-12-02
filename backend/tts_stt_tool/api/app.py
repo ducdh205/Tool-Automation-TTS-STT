@@ -19,6 +19,7 @@ from tts_stt_tool.device.goios import GoIos
 from tts_stt_tool.device.ios import IosHub
 from tts_stt_tool.device.wda_launcher import WdaLauncher
 from tts_stt_tool.jobs.runner import JobRunner
+from tts_stt_tool.pipeline.rounds import migrate_rounds
 from tts_stt_tool.store.db import Store
 from tts_stt_tool.stt.server_manager import REPO_ROOT, WyomingServerManager, default_wyoming_launch
 from tts_stt_tool.stt.wyoming_client import SttEngine
@@ -146,9 +147,11 @@ def create_app(
         engines[("tts", settings.tts_provider)] = tts
     if stt is not None:
         engines[("stt", settings.stt_provider)] = stt
+    store = Store(settings.data_dir / "tool.db")
+    migrate_rounds(store, settings.data_dir, settings.wer_threshold)  # once: Round 1 without rules, Round 2 filled
     ctx = AppContext(
         settings=settings,
-        store=Store(settings.data_dir / "tool.db"),
+        store=store,
         cache=AudioCache(settings.data_dir / "audio"),
         voice_preview_cache=AudioCache(settings.data_dir / "voice-previews"),
         runner=JobRunner(),

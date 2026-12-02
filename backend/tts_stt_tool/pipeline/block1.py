@@ -14,9 +14,11 @@ from typing import Any
 
 import soundfile as sf
 
+from tts_stt_tool.compare.rules import load_rules
 from tts_stt_tool.compare.score import compare
 from tts_stt_tool.config import Settings, active_voices
 from tts_stt_tool.jobs.runner import Emit, ProgressEvent
+from tts_stt_tool.pipeline.rounds import score_round2, verdict
 from tts_stt_tool.store.db import ItemStatus, Store
 from tts_stt_tool.stt.wyoming_client import SttEngine, SttError
 from tts_stt_tool.tts.base import TtsEngine
@@ -138,6 +140,7 @@ async def run_verify(
 ) -> None:
     todo = store.items_for_verify(audio_set_id, item_ids)
     total = len(todo)
+    rules = load_rules(settings.data_dir)  # Round 2 only; Round 1 scores the STT text as heard
     consecutive_stt_errors = 0
     for done, queued in enumerate(todo):
         if cancel.is_set():
@@ -155,13 +158,9 @@ async def run_verify(
                 audio, sr = await asyncio.to_thread(sf.read, item["audio_path"], dtype="float32")
                 hyp = await stt.transcribe(audio, sr)
                 result = compare(text, hyp, settings.wer_threshold)
-                if result.correct:
-                    status = ItemStatus.PASSED
-                elif result.needs_review:
-                    status = ItemStatus.NEEDS_REVIEW
-                else:
-                    status = ItemStatus.AUDIO_FAILED
-                if not store.record_verify(item["id"], hyp, result, status, text_tts=text):
+                r2, r2_status = score_round2(text, hyp, settings.wer_threshold, rules)
+                if not store.record_verify(item["id"], hyp, result, verdict(result), text_tts=text,
+                                           r2=r2, r2_status=r2_status):
                     _LOG.info("block1 item %s edited during verify; result dropped", item["id"])
             consecutive_stt_errors = 0
         except SttError as e:  # infrastructure: wyoming down/hung -> stop after a few in a row
